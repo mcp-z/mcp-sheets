@@ -94,7 +94,7 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/mocha": "^10.0.10",
-    "@types/node": "^22.0.0",
+    "@types/node": "^20",
     "cross-spawn-cb": "^3.3.1",
     "fs-remove-compat": "^1.0.4",
     "get-port": "5.1.1",
