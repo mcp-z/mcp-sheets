@@ -5,6 +5,13 @@ import { safeRmSync } from 'fs-remove-compat';
 import getPort from 'get-port';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
+import waitFor from '../lib/wait-for.ts';
+
+// Only a refused or reset connection means the server is not up yet; any other fetch error is a real failure.
+function isNotListening(error: unknown): boolean {
+  const code = ((error as { cause?: NodeJS.ErrnoException }).cause ?? {}).code;
+  return code === 'ECONNREFUSED' || code === 'ECONNRESET';
+}
 
 // Real server processes: stdin is closed so a server that starts when it should refuse fails the spec instead of hanging it.
 describe('DCR settings (sheets)', () => {
@@ -66,16 +73,16 @@ describe('DCR settings (sheets)', () => {
     });
     const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
     try {
-      let status = 0;
-      while (status !== 201) {
+      await waitFor('the server to answer the registration', async () => {
         if (child.exitCode !== null) throw new Error(`the server exited before registering: ${stderr}`);
         try {
           const response = await fetch(`${base}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'dcr-settings', redirect_uris: ['http://127.0.0.1:53682/callback'] }) });
-          status = response.status;
-        } catch {
-          // not listening yet
+          return response.status === 201 ? true : undefined;
+        } catch (error) {
+          if (!isNotListening(error)) throw error;
+          return undefined;
         }
-      }
+      });
       // file+shared writes the file before the registration is answered.
       assert.ok(fs.existsSync(flagFile) && fs.readFileSync(flagFile, 'utf8').includes('dcr-settings'), `no registration in ${flagFile}`);
       assert.ok(!fs.existsSync(envFile) || !fs.readFileSync(envFile, 'utf8').includes('dcr-settings'), 'the environment file must not receive the registration');
@@ -98,15 +105,16 @@ describe('DCR settings (sheets)', () => {
       });
       const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
       try {
-        for (;;) {
+        await waitFor('the server to answer', async () => {
           if (child.exitCode !== null) throw new Error(`the server stopped instead of starting: ${stderr}`);
           try {
             await fetch(`http://127.0.0.1:${port}/`);
-            return;
-          } catch {
-            // not listening yet
+            return true;
+          } catch (error) {
+            if (!isNotListening(error)) throw error;
+            return undefined;
           }
-        }
+        });
       } finally {
         child.kill();
         await exited;

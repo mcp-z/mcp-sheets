@@ -1,7 +1,7 @@
 import '../../../lib/env-loader.ts';
 import { sheets as sheetsApi } from '@googleapis/sheets';
 import { mcp } from '@mcp-z/mcp-sheets';
-import type { Logger, LoopbackOAuthProvider } from '@mcp-z/oauth-google';
+import type { Logger } from '@mcp-z/oauth-google';
 import assert from 'assert';
 import crypto from 'crypto';
 import fs from 'fs/promises';
@@ -9,7 +9,7 @@ import * as path from 'path';
 import type { Input, Output } from '../../../../src/mcp/tools/spreadsheet-copy.ts';
 import { createExtra, type TypedHandler } from '../../../lib/create-extra.ts';
 import createMiddlewareContext from '../../../lib/create-middleware-context.ts';
-import { addTestTabs, deleteTestSpreadsheet, deleteTestTabs, sharedSpreadsheet, type TestTab, trackTestSpreadsheet } from '../../../lib/spreadsheet-helpers.ts';
+import { addTestTabs, deleteTestTabs, sharedSpreadsheet, type TestTab, trackTestSpreadsheet } from '../../../lib/spreadsheet-helpers.ts';
 
 describe('spreadsheet-copy', () => {
   /**
@@ -29,11 +29,8 @@ describe('spreadsheet-copy', () => {
   // Shared test resources
   let sourceSpreadsheetId: string;
   let tab: TestTab;
-  const copiedSpreadsheetIds: string[] = [];
   let auth: Awaited<ReturnType<typeof createMiddlewareContext>>['auth'];
-  let authProvider: LoopbackOAuthProvider;
   let logger: Logger;
-  let accountId: string;
   let handler: TypedHandler<Input>;
   let tmpDir: string;
 
@@ -51,8 +48,6 @@ describe('spreadsheet-copy', () => {
       const tool = mcp.toolFactories.spreadsheetCopy();
       const wrappedTool = middleware.withToolAuth(tool);
       handler = wrappedTool.handler;
-      authProvider = middlewareContext.authProvider;
-      accountId = middlewareContext.accountId;
 
       // The source is the shared spreadsheet, with data in this file's own tab
       sourceSpreadsheetId = await sharedSpreadsheet();
@@ -80,17 +75,7 @@ describe('spreadsheet-copy', () => {
   after(async () => {
     // Cleanup resources - fail fast on errors
     if (sourceSpreadsheetId) {
-      const accessToken = await authProvider.getAccessToken(accountId);
       if (tab) await deleteTestTabs(sourceSpreadsheetId, [tab.gid]);
-
-      // Delete any copied spreadsheets
-      for (const id of copiedSpreadsheetIds) {
-        try {
-          await deleteTestSpreadsheet(accessToken, id, logger);
-        } catch {
-          // Ignore errors for copied spreadsheets - they may have been deleted manually
-        }
-      }
     }
 
     if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true });
@@ -121,8 +106,7 @@ describe('spreadsheet-copy', () => {
       assert.equal(branch.newTitle, newTitle, 'should use custom title');
       assert.ok(branch.spreadsheetUrl.includes(branch.newId), 'spreadsheetUrl should contain new id');
 
-      // Track for close
-      copiedSpreadsheetIds.push(branch.newId);
+      // The run's cleanup deletes it and fails the run if that fails
       trackTestSpreadsheet(branch.newId, 'copy', newTitle);
 
       // OPTIMIZATION: Single API call to verify spreadsheet exists with correct title AND data was copied

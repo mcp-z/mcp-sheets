@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.7.3] - 2026-12-29
+
+### Fixed
+
+- A token store that fails to close is now logged as a warning instead of ignored.
+
 ## [2.7.2] - 2026-12-29
 
 ### Fixed

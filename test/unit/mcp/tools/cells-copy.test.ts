@@ -2,11 +2,11 @@ import { sheets as sheetsApi } from '@googleapis/sheets';
 import { ProtocolError, ProtocolErrorCode } from '@mcp-z/server';
 import assert from 'assert';
 import { toolFactories } from '../../../../src/mcp/index.ts';
-import { type CellsCopySheets, copyCells, type Input } from '../../../../src/mcp/tools/cells-copy.ts';
+import { copyCells, type Input } from '../../../../src/mcp/tools/cells-copy.ts';
 import { calculatePasteRange, cellBlockToA1 } from '../../../../src/spreadsheet/range-operations.ts';
 
 // A real Sheets client with no credentials. Every check below fails before the tool's first request; had it made one, it would fail on the missing credentials and not as InvalidParams.
-const sheets = sheetsApi({ version: 'v4' }) as unknown as CellsCopySheets;
+const sheets = sheetsApi({ version: 'v4' });
 
 const base: Input = { id: 'SID', sourceGid: '0', sourceRange: 'A1:C10', destinationGid: '0', destinationRange: 'E1', pasteType: 'PASTE_NORMAL', pasteOrientation: 'NORMAL' };
 

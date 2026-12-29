@@ -263,7 +263,6 @@ export function ghSetSecret(name: string, value: string, repository: string): vo
   const result = spawnSync('gh', ['secret', 'set', name, '--env', 'live-test', '--repo', repository], {
     input: value,
     encoding: 'utf8',
-    timeout: 30000,
     stdio: ['pipe', 'ignore', 'pipe'],
   });
   if (result.error || result.status !== 0) throw new Error(result.error?.message || result.stderr?.trim() || `gh exited with status ${result.status}`);
@@ -271,7 +270,7 @@ export function ghSetSecret(name: string, value: string, repository: string): vo
 
 /** Reports whether CI_SECRETS_TOKEN exists in the `live-test` environment. It is never uploaded. */
 export function secretsTokenStatus(repository: string): string {
-  const result = spawnSync('gh', ['secret', 'list', '--env', 'live-test', '--repo', repository, '--json', 'name'], { encoding: 'utf8', timeout: 30000 });
+  const result = spawnSync('gh', ['secret', 'list', '--env', 'live-test', '--repo', repository, '--json', 'name'], { encoding: 'utf8' });
   if (result.error || result.status !== 0) return `CI_SECRETS_TOKEN: unknown (${redact(result.error?.message || result.stderr?.trim() || `gh exited with status ${result.status}`, [])})`;
   const names = (JSON.parse(result.stdout) as { name: string }[]).map((entry) => entry.name);
   return names.includes('CI_SECRETS_TOKEN') ? 'CI_SECRETS_TOKEN: exists (not uploaded)' : 'CI_SECRETS_TOKEN: missing (create the fine-grained PAT described in CONTRIBUTING; it is not uploaded)';

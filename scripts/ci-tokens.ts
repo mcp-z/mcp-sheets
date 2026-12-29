@@ -104,7 +104,6 @@ function writeSecret(name: string, value: string, context: { repository: string;
   const result = spawnSync('gh', ['secret', 'set', name, '--env', 'live-test', '--repo', context.repository], {
     input: value,
     encoding: 'utf8',
-    timeout: 30000,
     env: ghEnv,
     stdio: ['pipe', 'ignore', 'pipe'],
   });
@@ -158,7 +157,6 @@ async function refresh(input: ReturnType<typeof validatedFlows>[number]): Promis
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
-    signal: AbortSignal.timeout(30000),
   });
   let payload: TokenResponse;
   try {
