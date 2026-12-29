@@ -103,7 +103,7 @@
     "p-throttle": "^8.1.1",
     "portable-env": "^1.4.0",
     "ts-dev-stack": "^1.22.1",
-    "tsds-config": "^1.0.4"
+    "tsds-config": "*"
   },
   "engines": {
     "node": ">=20"

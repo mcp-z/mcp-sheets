@@ -14,7 +14,9 @@ const SERVER_NAME = pkg.name.replace(/^@[^/]+\//, '');
 
 // @mcp-z/oauth-google and @mcp-z/server are requireable at the >=20 floor; deferred so
 // --version/--help (handled via version-help.ts, never this file) load neither package.
-const _require = typeof require === 'undefined' ? Module.createRequire(import.meta.url) : require;
+// `node -e`, `node -p` and stdin scripts define require and __filename as globals, so a typeof check alone
+// sends the ESM build down the CJS branch there; only the CJS build has module-scoped bindings that differ from the globals.
+const _require = typeof require !== 'undefined' && require !== global.require ? require : Module.createRequire(import.meta.url);
 
 /**
  * Parse Sheets server configuration from CLI arguments and environment.
