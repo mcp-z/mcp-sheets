@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.7.0] - 2026-12-28
+
+### Fixed
+
+- `account-switch` can add a second account. It now asks the provider to sign in, which opens the browser for the new account. With `--headless` the error includes the sign-in URL.
+
+### Removed
+
+- `authAdapter` from the `OAuthAdapters` object that `setup.createOAuthAdapters` returns. Use `primary`.
+
 ## [2.6.5] - 2026-11-22
 
 ### Fixed

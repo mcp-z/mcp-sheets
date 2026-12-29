@@ -1,4 +1,4 @@
-import { type AccountAuthProvider, AccountServer } from '@mcp-z/oauth';
+import { AccountServer } from '@mcp-z/oauth';
 import type { CachedToken } from '@mcp-z/oauth-google';
 import { createDcrRouter, createLoopbackCallbackRouter, DcrOAuthProvider, DcrTokenVerifier, LoopbackOAuthProvider, ServiceAccountProvider } from '@mcp-z/oauth-google';
 import type { Logger, PromptModule, ToolModule } from '@mcp-z/server';
@@ -31,7 +31,6 @@ export interface AuthMiddleware {
 export interface OAuthAdapters {
   primary: LoopbackOAuthProvider | ServiceAccountProvider | DcrOAuthProvider;
   middleware: AuthMiddleware;
-  authAdapter: AccountAuthProvider;
   accountTools: ToolModule[];
   accountPrompts: PromptModule[];
   dcrRouter?: Router;
@@ -92,19 +91,10 @@ export async function createOAuthAdapters(config: ServerConfig, deps: OAuthRunti
     });
 
     const middleware = primary.authMiddleware();
-    const authAdapter: AccountAuthProvider = {
-      getAccessToken: () => {
-        throw new Error('DCR mode does not support getAccessToken - tokens are provided via bearer auth');
-      },
-      getUserEmail: () => {
-        throw new Error('DCR mode does not support getUserEmail - tokens are provided via bearer auth');
-      },
-    };
 
     return {
       primary,
       middleware: middleware as unknown as AuthMiddleware,
-      authAdapter,
       accountTools: [],
       accountPrompts: [],
       dcrRouter,
@@ -140,13 +130,11 @@ export async function createOAuthAdapters(config: ServerConfig, deps: OAuthRunti
     });
   }
 
-  const authAdapter: AccountAuthProvider = primary;
-
   let middleware: ReturnType<LoopbackOAuthProvider['authMiddleware']>;
   let accountTools: ToolModule[];
   let accountPrompts: PromptModule[];
 
-  if (oauthStaticConfig.auth === 'service-account') {
+  if (!(primary instanceof LoopbackOAuthProvider)) {
     middleware = primary.authMiddleware();
     accountTools = [];
     accountPrompts = [];
@@ -158,7 +146,7 @@ export async function createOAuthAdapters(config: ServerConfig, deps: OAuthRunti
       service: oauthStaticConfig.service,
       store: tokenStore,
       logger,
-      auth: authAdapter,
+      auth: primary,
     });
     accountTools = result.tools as ToolModule[];
     accountPrompts = result.prompts as PromptModule[];
@@ -170,7 +158,6 @@ export async function createOAuthAdapters(config: ServerConfig, deps: OAuthRunti
   return {
     primary,
     middleware: middleware as unknown as AuthMiddleware,
-    authAdapter,
     accountTools,
     accountPrompts,
     loopbackRouter,

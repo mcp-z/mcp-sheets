@@ -44,7 +44,8 @@ describe('cells-metadata-get (Google integration)', () => {
     assert.equal(metadata.sheets?.[0]?.properties?.title, METADATA_SHEET_TITLE);
     const cells = selectedCells(metadata);
     assert.equal(cells.get('7,4')?.note, 'Selected note');
-    assert.deepEqual(cells.get('6,3')?.dataValidation, fixture.validation);
+    // Google adds the dropdown style to what we sent.
+    assert.deepEqual(cells.get('6,3')?.dataValidation, { ...fixture.validation, customUiMode: 'ARROW' });
     assert.equal(cells.get('19,9')?.note, 'Outside note');
     assert.equal(metadata.sheets?.[0]?.data?.[0]?.startRow, 5);
     assert.equal(metadata.sheets?.[0]?.data?.[0]?.startColumn, 2);
