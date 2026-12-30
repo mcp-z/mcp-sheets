@@ -23,7 +23,10 @@ export default async function createStore<T>(uri: string, logger?: Logger): Prom
     if (moved > 0) logger?.info(`Moved ${moved} saved sign-in entries to the keyv 6 format`);
   } catch (error) {
     // Keep the migration error as the one reported, even if closing the store fails too.
-    await store.disconnect().catch((disconnectError: Error) => logger?.warn('Failed to close the token store', { error: disconnectError.message }));
+    await store.disconnect().catch((disconnectError: Error) => {
+      if (logger) logger.warn('Failed to close the token store', { error: disconnectError.message });
+      else process.emitWarning(`Failed to close the token store: ${disconnectError.message}`);
+    });
     throw error;
   }
   return store;

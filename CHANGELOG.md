@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.7.4] - 2026-12-29
+
+### Fixed
+
+- A token store that fails to close is now reported with a Node process warning when no logger was passed, instead of ignored.
+
 ## [2.7.3] - 2026-12-29
 
 ### Fixed
@@ -85,6 +91,7 @@
 - With a `sqlite://` token store opened by several servers at once on the first start after upgrading, one of them may fail once with "database is locked". Start it again.
 - Old `duckdb://` data in `~/.keyv-duckdb/store.duckdb` is not moved (keyv 5 wrote it there whatever the URI said), so those sign-ins are lost and you sign in again. That file holds tokens; delete it.
 - Storage adapters you install yourself for `TOKEN_STORE_URI` / `DCR_STORE_URI` (for example `@keyv/redis`) should be keyv 6 releases.
+- A token or DCR store that cannot be created fails with `Failed to create store for <protocol>`, without the URI, which can hold a password. The underlying error, if there is one, is on `cause`.
 
 ## [2.5.1] - 2026-11-16
 
