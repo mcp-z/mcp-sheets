@@ -123,7 +123,9 @@ Example (http) - Create .mcp.json:
 }
 ```
 
-Local (default): omit REDIRECT_URI → ephemeral loopback. Cloud: set REDIRECT_URI to your public /oauth/callback and expose the service publicly.
+Local (default): omit REDIRECT_URI → ephemeral loopback, no sign-in is asked for on localhost. Cloud: use `--auth=dcr` (see [DCR](#dcr-self-hosted)). Over HTTP without `--auth=dcr`, the server refuses to start when `--base-url` or `REDIRECT_URI` names a host that is not loopback (localhost, 127.0.0.0/8, ::1).
+
+A server without sign-in gives every caller that can reach it the saved Google account. A proxy or tunnel in front of such a server makes its callers the saved account too, so put `--auth=dcr` on any server a proxy or tunnel can reach.
 
 Note: the `start` block is a helper in `npx @mcp-z/cli up` for starting an HTTP server from your `.mcp.json`. See [@mcp-z/cli](https://github.com/mcp-z/cli) for details.
 
@@ -176,6 +178,10 @@ HTTP only. Requires a public base URL.
 }
 ```
 
+Running a server with `--auth=dcr` on the internet is not advised yet: a coming release strengthens its sign-in.
+
+`--auth=dcr` turns on sign-in and accepts Client ID Metadata Documents, which MCP 2026-07-28 recommends, as well as DCR, which it deprecates.
+
 In `--auth=dcr` mode, every request to `/mcp` needs a bearer token issued by the server's own `/oauth/register` and `/oauth/authorize` flow; a request without a valid one gets 401 with a `WWW-Authenticate` challenge that points clients to it.
 
 In `--auth=dcr` mode, `/oauth/register` accepts anonymous registrations with no limit, and stored registrations do not expire. If you expose the server to the internet, limit that endpoint in your reverse proxy.
@@ -227,6 +233,17 @@ npx -y @mcp-z/cli call-tool sheets cells-copy '{"id":"SPREADSHEET_ID","sourceGid
 30. values-search
 
 See [metadata usage](https://github.com/mcp-z/mcp-sheets/blob/master/usage/metadata.md) for workbook inspection and bounded cell reads.
+
+### What the CSV tools accept
+
+`csv-get-columns`, `rows-csv-append` and `values-csv-update` read a CSV from `sourceUri`:
+
+| Server runs over | `file://` path | `http(s)://` link |
+| --- | --- | --- |
+| stdio | opens (percent-encoded characters such as `%20` are decoded) | any host |
+| HTTP | refused | public addresses only (at most 5 redirects) |
+
+Over HTTP a caller is not the machine's owner, so the server never reads its own files or reaches its private network: `file://` is refused without touching the disk, and a link that names, resolves to, or redirects to a private, loopback, link-local or metadata address is refused. To import a local CSV, run the server over stdio or give an http(s) link to a public address.
 
 ## Resources
 

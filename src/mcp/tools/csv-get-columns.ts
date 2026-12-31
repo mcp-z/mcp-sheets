@@ -11,10 +11,11 @@ import { parse } from 'csv-parse';
 import type { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { z } from 'zod';
-import { getCsvReadStream } from '../../spreadsheet/csv-streaming.ts';
+import { getCsvReadStream, sourceTransport } from '../../spreadsheet/csv-streaming.ts';
+import type { StorageExtra } from '../../types.ts';
 
 const inputSchema = z.object({
-  sourceUri: z.string().trim().min(1).describe('CSV file URI (file://, http://, https://)'),
+  sourceUri: z.string().trim().min(1).describe('CSV URI: an http(s) link to a public address, or (stdio only) a file:// path or any http(s) link'),
 });
 
 // Success branch schema - uses columns: for consistency with standard vocabulary
@@ -27,7 +28,7 @@ const successBranchSchema = z.object({
 const outputSchema = z.discriminatedUnion('type', [successBranchSchema, AuthRequiredBranchSchema]);
 
 const config = {
-  description: 'Get first row from CSV file (streaming, no memory overhead). Returns columns array and isEmpty flag.',
+  description: 'Get first row from CSV file (streaming, no memory overhead). Returns columns array and isEmpty flag. Over HTTP only public http(s) addresses are accepted; file:// is available over stdio only.',
   inputSchema,
   outputSchema: z.object({
     result: outputSchema,
@@ -37,7 +38,7 @@ const config = {
 export type Input = z.infer<typeof inputSchema>;
 export type Output = z.infer<typeof outputSchema>;
 
-async function handler({ sourceUri }: Input, extra: EnrichedExtra): Promise<CallToolResult> {
+async function handler({ sourceUri }: Input, extra: EnrichedExtra & Partial<StorageExtra>): Promise<CallToolResult> {
   const logger = extra.logger;
   logger.debug?.('sheets.csv.get-columns called', { sourceUri });
 
@@ -62,7 +63,7 @@ async function handler({ sourceUri }: Input, extra: EnrichedExtra): Promise<Call
     let firstRow: unknown[] = [];
     let rowCount = 0;
     try {
-      readStream = await getCsvReadStream(sourceUri);
+      readStream = await getCsvReadStream(sourceUri, sourceTransport(extra));
       readStream.on('error', onError);
       sourceClosed = readStream.closed ? Promise.resolve() : new Promise<void>((resolve) => readStream?.once('close', resolve));
       completed = pipeline(readStream, parser).then(

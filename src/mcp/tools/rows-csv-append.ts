@@ -3,6 +3,7 @@
 import { sheets as sheetsApi } from '@googleapis/sheets';
 import type { EnrichedExtra } from '@mcp-z/oauth-google';
 import { schemas } from '@mcp-z/oauth-google';
+import { pipeline } from 'stream';
 
 const { AuthRequiredBranchSchema } = schemas;
 
@@ -13,9 +14,10 @@ import { z } from 'zod';
 import { NATIVE_DATE_POINTER } from '../../constants.ts';
 import { googleAuth } from '../../lib/google-auth.ts';
 import { SheetGidOutput, SheetGidSchema, SpreadsheetIdOutput, SpreadsheetIdSchema } from '../../schemas/index.ts';
-import { getCsvReadStream } from '../../spreadsheet/csv-streaming.ts';
+import { getCsvReadStream, sourceTransport } from '../../spreadsheet/csv-streaming.ts';
 import { buildDeduplicationKey } from '../../spreadsheet/deduplication-utils.ts';
 import { ensureTabAndHeaders } from '../../spreadsheet/sheet-operations.ts';
+import type { StorageExtra } from '../../types.ts';
 
 // Header mapping schema: source/target can be string (name) or number (0-based index)
 const HeaderMapItemSchema = z.object({
@@ -26,7 +28,7 @@ const HeaderMapItemSchema = z.object({
 const inputSchema = z.object({
   id: SpreadsheetIdSchema,
   gid: SheetGidSchema,
-  sourceUri: z.string().trim().min(1).describe('CSV file URI (file://, http://, https://)'),
+  sourceUri: z.string().trim().min(1).describe('CSV URI: an http(s) link to a public address, or (stdio only) a file:// path or any http(s) link'),
   sourceHasHeaders: z.boolean().default(true).describe('Source has header row for column name mapping. Set to false for data-only sources (numeric indices required).'),
   headerMap: z.array(HeaderMapItemSchema).describe('Column mappings from CSV to sheet'),
   deduplicateBy: z
@@ -48,7 +50,7 @@ const successBranchSchema = z.object({
 const outputSchema = z.discriminatedUnion('type', [successBranchSchema, AuthRequiredBranchSchema]);
 
 const config = {
-  description: `Import CSV to Google Sheets with column mapping and optional deduplication. Streams data for large files. Rows are always appended USER_ENTERED, so date-looking CSV text may be parsed as native dates per the workbook locale; read back with UNFORMATTED_VALUE to confirm. ${NATIVE_DATE_POINTER}`,
+  description: `Import CSV to Google Sheets with column mapping and optional deduplication. Streams data for large files. Over HTTP only public http(s) addresses are accepted; file:// is available over stdio only. Rows are always appended USER_ENTERED, so date-looking CSV text may be parsed as native dates per the workbook locale; read back with UNFORMATTED_VALUE to confirm. ${NATIVE_DATE_POINTER}`,
   inputSchema,
   outputSchema: z.object({
     result: outputSchema,
@@ -90,7 +92,7 @@ function resolveColumnReference(ref: string | number, headers: string[] | null, 
   return index;
 }
 
-async function handler({ id, gid, sourceUri, sourceHasHeaders, headerMap, deduplicateBy }: Input, extra: EnrichedExtra): Promise<CallToolResult> {
+async function handler({ id, gid, sourceUri, sourceHasHeaders, headerMap, deduplicateBy }: Input, extra: EnrichedExtra & Partial<StorageExtra>): Promise<CallToolResult> {
   const logger = extra.logger;
   logger.info('sheets.rows.csv-append called', { id, gid, sourceUri, sourceHasHeaders, headerMap, deduplicateBy });
 
@@ -198,17 +200,19 @@ async function handler({ id, gid, sourceUri, sourceHasHeaders, headerMap, dedupl
     let rowsSkipped = 0;
 
     // Get readable stream from CSV URI (no temp files!)
-    const readStream = await getCsvReadStream(sourceUri);
+    const readStream = await getCsvReadStream(sourceUri, sourceTransport(extra));
 
     // Create CSV parser
-    const parser = readStream.pipe(
+    const parser = pipeline(
+      readStream,
       parse({
         columns: !!sourceHasHeaders, // Parse first row as column names if source has headers
         skip_empty_lines: true,
         trim: true,
         cast: true, // Auto-convert numbers/booleans
         relax_column_count: true,
-      })
+      }),
+      () => {} // a source error destroys the parser with that error, which the loop below throws
     );
 
     // Helper to append batch to Sheets

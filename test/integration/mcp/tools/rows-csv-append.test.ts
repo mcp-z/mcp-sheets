@@ -3,10 +3,12 @@ import { mcp } from '@mcp-z/mcp-sheets';
 import assert from 'assert';
 import crypto from 'crypto';
 import fs from 'fs/promises';
+import { createServer } from 'http';
 import * as path from 'path';
 import type { Input, Output } from '../../../../src/mcp/tools/rows-csv-append.ts';
 import { createExtra, type TypedHandler } from '../../../lib/create-extra.ts';
 import createMiddlewareContext from '../../../lib/create-middleware-context.ts';
+import { listenOnFreePort } from '../../../lib/listen-on-free-port.ts';
 import { addTestTabs, deleteTestTabs, sharedSpreadsheet, type TestTab } from '../../../lib/spreadsheet-helpers.ts';
 
 describe('rows-csv-append', () => {
@@ -439,5 +441,20 @@ describe('rows-csv-append', () => {
       assert.fail('Operation failed');
     }
     assert.equal(structured.updatedRows, 2, 'expected 2 rows updated');
+  });
+
+  it('sheets-rows-csv-append fails when the source connection drops mid-download', async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/csv', 'content-length': '100000' });
+      res.write('a,b,c\n1,2,3\n4,5,6\n');
+      setTimeout(() => res.socket?.destroy(), 20);
+    });
+    const { port } = await listenOnFreePort(server, '127.0.0.1');
+    try {
+      await assert.rejects(handler({ id: sharedSpreadsheetId, gid: mainGid, sourceHasHeaders: true, headerMap: [{ source: 'a', target: 0 }], sourceUri: `http://127.0.0.1:${port}/cut.csv` }, createExtra()));
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((done) => server.close(() => done()));
+    }
   });
 });

@@ -3,6 +3,7 @@
 import { sheets as sheetsApi } from '@googleapis/sheets';
 import type { EnrichedExtra } from '@mcp-z/oauth-google';
 import { schemas } from '@mcp-z/oauth-google';
+import { pipeline } from 'stream';
 
 const { AuthRequiredBranchSchema } = schemas;
 
@@ -13,7 +14,8 @@ import { z } from 'zod';
 import { NATIVE_DATE_POINTER } from '../../constants.ts';
 import { googleAuth } from '../../lib/google-auth.ts';
 import { A1NotationSchema, SheetGidOutput, SheetGidSchema, SpreadsheetIdOutput, SpreadsheetIdSchema } from '../../schemas/index.ts';
-import { getCsvReadStream } from '../../spreadsheet/csv-streaming.ts';
+import { getCsvReadStream, sourceTransport } from '../../spreadsheet/csv-streaming.ts';
+import type { StorageExtra } from '../../types.ts';
 
 /** Batch size for Sheets API calls (1000 rows × avg 10 cols = 10K cells, well under 40K limit) */
 const BATCH_SIZE = 1000;
@@ -21,7 +23,7 @@ const BATCH_SIZE = 1000;
 const inputSchema = z.object({
   id: SpreadsheetIdSchema,
   gid: SheetGidSchema,
-  sourceUri: z.string().trim().min(1).describe('CSV file URI (file://, http://, https://)'),
+  sourceUri: z.string().trim().min(1).describe('CSV URI: an http(s) link to a public address, or (stdio only) a file:// path or any http(s) link'),
   startRange: A1NotationSchema.default('A1').describe('Top-left cell where CSV data starts (default: A1)'),
   valueInputOption: z.enum(['RAW', 'USER_ENTERED']).default('USER_ENTERED').describe('How to interpret values (default USER_ENTERED = parse formulas/dates per the workbook locale; RAW = exact, date-looking CSV text stays text)'),
   sourceHasHeaders: z.boolean().default(true).describe('First row is headers (metadata) - exclude from data range. Set to false to include first row as data.'),
@@ -44,7 +46,7 @@ const successBranchSchema = z.object({
 const outputSchema = z.discriminatedUnion('type', [successBranchSchema, AuthRequiredBranchSchema]);
 
 const config = {
-  description: `Import CSV to sheet range. Overwrites existing data at startRange. Use rows-csv-append for database-style appends with deduplication. ${NATIVE_DATE_POINTER}`,
+  description: `Import CSV to sheet range. Over HTTP only public http(s) addresses are accepted; file:// is available over stdio only. Overwrites existing data at startRange. Use rows-csv-append for database-style appends with deduplication. ${NATIVE_DATE_POINTER}`,
   inputSchema,
   outputSchema: z.object({
     result: outputSchema,
@@ -54,7 +56,7 @@ const config = {
 export type Input = z.infer<typeof inputSchema>;
 export type Output = z.infer<typeof outputSchema>;
 
-async function handler({ id, gid, sourceUri, startRange, valueInputOption = 'USER_ENTERED', sourceHasHeaders }: Input, extra: EnrichedExtra): Promise<CallToolResult> {
+async function handler({ id, gid, sourceUri, startRange, valueInputOption = 'USER_ENTERED', sourceHasHeaders }: Input, extra: EnrichedExtra & Partial<StorageExtra>): Promise<CallToolResult> {
   const logger = extra.logger;
   logger.info('sheets.values.csv-update called', { id, gid, sourceUri, startRange, valueInputOption, sourceHasHeaders });
 
@@ -83,17 +85,19 @@ async function handler({ id, gid, sourceUri, startRange, valueInputOption = 'USE
     let totalCols = 0;
 
     // Get readable stream from CSV URI (no temp files!)
-    const readStream = await getCsvReadStream(sourceUri);
+    const readStream = await getCsvReadStream(sourceUri, sourceTransport(extra));
 
     // Create CSV parser with native streaming
-    const parser = readStream.pipe(
+    const parser = pipeline(
+      readStream,
       parse({
         columns: !!sourceHasHeaders, // Parse first row as column names if source has headers
         skip_empty_lines: true,
         trim: true,
         cast: true, // Auto-convert numbers/booleans
         relax_column_count: true,
-      })
+      }),
+      () => {} // a source error destroys the parser with that error, which the loop below throws
     );
 
     // Stream and collect all rows (with batching for very large files)

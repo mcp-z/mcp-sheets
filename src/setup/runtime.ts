@@ -9,7 +9,7 @@ import pino from 'pino';
 import { SHARED_FILE_PROTOCOL } from '../constants.ts';
 import createStore from '../lib/create-store.ts';
 import * as mcp from '../mcp/index.ts';
-import type { CommonRuntime, RuntimeDeps, RuntimeOverrides, ServerConfig } from '../types.ts';
+import type { CommonRuntime, RuntimeDeps, RuntimeOverrides, ServerConfig, StorageContext } from '../types.ts';
 import { createOAuthAdapters, type OAuthAdapters } from './oauth-google.ts';
 
 export function createLogger(config: ServerConfig): Logger {
@@ -52,8 +52,44 @@ export function createLoggingLayer(logger: Logger): MiddlewareLayer {
   };
 }
 
+export function createStorageLayer(storageContext: StorageContext): MiddlewareLayer {
+  return {
+    withTool: <T extends { name: string; config: unknown; handler: unknown }>(module: T): T => {
+      const handler = module.handler as (...args: unknown[]) => Promise<unknown>;
+      return {
+        ...module,
+        handler: async (...args: unknown[]) => {
+          (args[1] as { storageContext?: StorageContext }).storageContext = storageContext;
+          return await handler(...args);
+        },
+      } as T;
+    },
+  };
+}
+
+const LOOPBACK_HOST = /^(localhost|127(\.\d{1,3}){3}|\[?::1\]?)$/i;
+
+// Without sign-in, whoever can reach the server gets the saved account. A non-loopback address says the server is exposed, so it needs --auth=dcr.
+function requireSignInWhenExposed(config: ServerConfig): void {
+  if (config.transport.type !== 'http' || config.auth === 'dcr') return;
+  for (const [setting, value] of [
+    ['baseUrl', config.baseUrl],
+    ['redirectUri', config.redirectUri],
+  ] as const) {
+    if (!value) continue;
+    // The value is not echoed: it can hold a password.
+    let host = '';
+    try {
+      host = new URL(value).hostname;
+    } catch {}
+    if (!host) throw new Error(`Invalid ${setting}: not a URL`);
+    if (!LOOPBACK_HOST.test(host)) throw new Error(`${setting} names "${host}", which is not a loopback host (localhost, 127.0.0.0/8, ::1). Over HTTP, a server reachable from other hosts needs sign-in: use --auth=dcr.`);
+  }
+}
+
 export async function createDefaultRuntime(config: ServerConfig, overrides?: RuntimeOverrides): Promise<CommonRuntime> {
   if (config.auth === 'dcr' && config.transport.type !== 'http') throw new Error('DCR mode requires an HTTP transport');
+  requireSignInWhenExposed(config);
 
   const logger = createLogger(config);
   const tokenStore = await createTokenStore(config.baseDir, logger);
@@ -68,7 +104,7 @@ export async function createDefaultRuntime(config: ServerConfig, overrides?: Run
       resources: Object.values(mcp.resourceFactories).map((factory) => factory()),
       prompts: Object.values(mcp.promptFactories).map((factory) => factory()),
     }));
-  const middlewareFactories = overrides?.middlewareFactories ?? [() => createAuthLayer(oauthAdapters.middleware), () => createLoggingLayer(logger)];
+  const middlewareFactories = overrides?.middlewareFactories ?? [() => createAuthLayer(oauthAdapters.middleware), () => createLoggingLayer(logger), () => createStorageLayer({ resourceStoreUri: config.resourceStoreUri, baseUrl, transport: config.transport })];
 
   return {
     deps,
