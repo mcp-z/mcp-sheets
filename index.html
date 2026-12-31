@@ -71,7 +71,8 @@ it sends no <code>initialize</code> handshake and carries no session id.</p>
 <pre><code class="json"><span class="hl-0">{</span><br/><span class="hl-0">  </span><span class="hl-1">&quot;mcpServers&quot;</span><span class="hl-0">: {</span><br/><span class="hl-0">    </span><span class="hl-1">&quot;sheets&quot;</span><span class="hl-0">: {</span><br/><span class="hl-0">      </span><span class="hl-1">&quot;type&quot;</span><span class="hl-0">: </span><span class="hl-2">&quot;http&quot;</span><span class="hl-0">,</span><br/><span class="hl-0">      </span><span class="hl-1">&quot;url&quot;</span><span class="hl-0">: </span><span class="hl-2">&quot;http://localhost:3000/mcp&quot;</span><span class="hl-0">,</span><br/><span class="hl-0">      </span><span class="hl-1">&quot;start&quot;</span><span class="hl-0">: {</span><br/><span class="hl-0">        </span><span class="hl-1">&quot;command&quot;</span><span class="hl-0">: </span><span class="hl-2">&quot;npx&quot;</span><span class="hl-0">,</span><br/><span class="hl-0">        </span><span class="hl-1">&quot;args&quot;</span><span class="hl-0">: [</span><span class="hl-2">&quot;-y&quot;</span><span class="hl-0">, </span><span class="hl-2">&quot;@mcp-z/mcp-sheets&quot;</span><span class="hl-0">, </span><span class="hl-2">&quot;--port=3000&quot;</span><span class="hl-0">],</span><br/><span class="hl-0">        </span><span class="hl-1">&quot;env&quot;</span><span class="hl-0">: {</span><br/><span class="hl-0">          </span><span class="hl-1">&quot;GOOGLE_CLIENT_ID&quot;</span><span class="hl-0">: </span><span class="hl-2">&quot;your-client-id&quot;</span><br/><span class="hl-0">        }</span><br/><span class="hl-0">      }</span><br/><span class="hl-0">    }</span><br/><span class="hl-0">  }</span><br/><span class="hl-0">}</span>
 </code><button type="button">Copy</button></pre>
 
-<p>Local (default): omit REDIRECT_URI → ephemeral loopback. Cloud: set REDIRECT_URI to your public /oauth/callback and expose the service publicly.</p>
+<p>Local (default): omit REDIRECT_URI → ephemeral loopback, no sign-in is asked for on localhost. Cloud: use <code>--auth=dcr</code> (see <a href="#dcr-self-hosted">DCR</a>). Over HTTP without <code>--auth=dcr</code>, the server refuses to start when <code>--base-url</code> or <code>REDIRECT_URI</code> names a host that is not loopback (localhost, 127.0.0.0/8, ::1).</p>
+<p>A server without sign-in gives every caller that can reach it the saved Google account. A proxy or tunnel in front of such a server makes its callers the saved account too, so put <code>--auth=dcr</code> on any server a proxy or tunnel can reach.</p>
 <p>Note: the <code>start</code> block is a helper in <code>npx @mcp-z/cli up</code> for starting an HTTP server from your <code>.mcp.json</code>. See <a href="https://github.com/mcp-z/cli">@mcp-z/cli</a> for details.</p>
 <h3 id="service-account" class="tsd-anchor-link">Service account<a href="#service-account" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <p>Environment variables:</p>
@@ -87,6 +88,8 @@ it sends no <code>initialize</code> handshake and carries no session id.</p>
 <pre><code class="json"><span class="hl-0">{</span><br/><span class="hl-0">  </span><span class="hl-1">&quot;mcpServers&quot;</span><span class="hl-0">: {</span><br/><span class="hl-0">    </span><span class="hl-1">&quot;sheets-dcr&quot;</span><span class="hl-0">: {</span><br/><span class="hl-0">      </span><span class="hl-1">&quot;command&quot;</span><span class="hl-0">: </span><span class="hl-2">&quot;npx&quot;</span><span class="hl-0">,</span><br/><span class="hl-0">      </span><span class="hl-1">&quot;args&quot;</span><span class="hl-0">: [</span><br/><span class="hl-0">        </span><span class="hl-2">&quot;-y&quot;</span><span class="hl-0">,</span><br/><span class="hl-0">        </span><span class="hl-2">&quot;@mcp-z/mcp-sheets&quot;</span><span class="hl-0">,</span><br/><span class="hl-0">        </span><span class="hl-2">&quot;--auth=dcr&quot;</span><span class="hl-0">,</span><br/><span class="hl-0">        </span><span class="hl-2">&quot;--port=3456&quot;</span><span class="hl-0">,</span><br/><span class="hl-0">        </span><span class="hl-2">&quot;--base-url=https://oauth.example.com&quot;</span><br/><span class="hl-0">      ],</span><br/><span class="hl-0">      </span><span class="hl-1">&quot;env&quot;</span><span class="hl-0">: {</span><br/><span class="hl-0">        </span><span class="hl-1">&quot;GOOGLE_CLIENT_ID&quot;</span><span class="hl-0">: </span><span class="hl-2">&quot;your-client-id&quot;</span><span class="hl-0">,</span><br/><span class="hl-0">        </span><span class="hl-1">&quot;GOOGLE_CLIENT_SECRET&quot;</span><span class="hl-0">: </span><span class="hl-2">&quot;your-client-secret&quot;</span><br/><span class="hl-0">      }</span><br/><span class="hl-0">    }</span><br/><span class="hl-0">  }</span><br/><span class="hl-0">}</span>
 </code><button type="button">Copy</button></pre>
 
+<p>Running a server with <code>--auth=dcr</code> on the internet is not advised yet: a coming release strengthens its sign-in.</p>
+<p><code>--auth=dcr</code> turns on sign-in and accepts Client ID Metadata Documents, which MCP 2026-07-28 recommends, as well as DCR, which it deprecates.</p>
 <p>In <code>--auth=dcr</code> mode, every request to <code>/mcp</code> needs a bearer token issued by the server's own <code>/oauth/register</code> and <code>/oauth/authorize</code> flow; a request without a valid one gets 401 with a <code>WWW-Authenticate</code> challenge that points clients to it.</p>
 <p>In <code>--auth=dcr</code> mode, <code>/oauth/register</code> accepts anonymous registrations with no limit, and stored registrations do not expire. If you expose the server to the internet, limit that endpoint in your reverse proxy.</p>
 <h2 id="how-to-use" class="tsd-anchor-link">How to use<a href="#how-to-use" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
@@ -127,6 +130,30 @@ it sends no <code>initialize</code> handshake and carries no session id.</p>
 <li>values-search</li>
 </ol>
 <p>See <a href="https://github.com/mcp-z/mcp-sheets/blob/master/usage/metadata.md">metadata usage</a> for workbook inspection and bounded cell reads.</p>
+<h3 id="what-the-csv-tools-accept" class="tsd-anchor-link">What the CSV tools accept<a href="#what-the-csv-tools-accept" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<p><code>csv-get-columns</code>, <code>rows-csv-append</code> and <code>values-csv-update</code> read a CSV from <code>sourceUri</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Server runs over</th>
+<th><code>file://</code> path</th>
+<th><code>http(s)://</code> link</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>stdio</td>
+<td>opens (percent-encoded characters such as <code>%20</code> are decoded)</td>
+<td>any host</td>
+</tr>
+<tr>
+<td>HTTP</td>
+<td>refused</td>
+<td>public addresses only (at most 5 redirects)</td>
+</tr>
+</tbody>
+</table>
+<p>Over HTTP a caller is not the machine's owner, so the server never reads its own files or reaches its private network: <code>file://</code> is refused without touching the disk, and a link that names, resolves to, or redirects to a private, loopback, link-local or metadata address is refused. To import a local CSV, run the server over stdio or give an http(s) link to a public address.</p>
 <h2 id="resources" class="tsd-anchor-link">Resources<a href="#resources" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
 <ol>
 <li>spreadsheet</li>
@@ -175,6 +202,9 @@ it sends no <code>initialize</code> handshake and carries no session id.</p>
 <li><a href="#dcr-self-hosted"><span>DCR (self-<wbr/>hosted)</span></a></li></ul></li>
 <li><a href="#how-to-use"><span>How to use</span></a></li>
 <li><a href="#tools"><span>Tools</span></a></li>
+<li>
+<ul>
+<li><a href="#what-the-csv-tools-accept"><span>What the <wbr/>CSV tools accept</span></a></li></ul></li>
 <li><a href="#resources"><span>Resources</span></a></li>
 <li><a href="#prompts"><span>Prompts</span></a></li>
 <li><a href="#configuration-reference"><span>Configuration reference</span></a></li>
