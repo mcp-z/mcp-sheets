@@ -62,14 +62,6 @@
           "dependsOn": { "AUTH_MODE": ["loopback-oauth"] }
         },
         {
-          "name": "REDIRECT_URI",
-          "description": "OAuth redirect URI (optional, default: ephemeral loopback)",
-          "placeholder": "http://localhost:{PORT}/oauth/callback",
-          "isRequired": false,
-          "isSecret": false,
-          "dependsOn": { "AUTH_MODE": ["loopback-oauth"] }
-        },
-        {
           "name": "RESOURCE_STORE_URI",
           "description": "Resource store URI for exported files (file://). Default: .mcp-z/mcp-sheets/files beside the nearest .mcp.json, else ~/.mcp-z/mcp-sheets/files",
           "placeholder": "file://~/.mcp-z/mcp-sheets/files",
@@ -85,7 +77,7 @@
         },
         {
           "name": "BASE_URL",
-          "description": "Base URL for HTTP transport (used for OAuth/DCR endpoints and file links)",
+          "description": "Base URL for HTTP transport (used for OAuth endpoints and file links)",
           "placeholder": "http://localhost:{PORT}",
           "isRequired": false,
           "isSecret": false
@@ -115,11 +107,6 @@
         },
         {
           "type": "named",
-          "name": "--redirect-uri",
-          "description": "OAuth redirect URI (default: ephemeral loopback)"
-        },
-        {
-          "type": "named",
           "name": "--service-account-key-file",
           "description": "Path to service account JSON key file (overrides GOOGLE_SERVICE_ACCOUNT_KEY_FILE env var)"
         },
@@ -131,7 +118,7 @@
         {
           "type": "named",
           "name": "--base-url",
-          "description": "Override base URL for HTTP transport (used for OAuth/DCR endpoints and file links)"
+          "description": "Override base URL for HTTP transport (used for OAuth endpoints and file links)"
         },
         {
           "type": "named",
@@ -159,10 +146,11 @@
       "environmentVariables": [
         {
           "name": "GOOGLE_CLIENT_ID",
-          "description": "Google OAuth client ID (required for OAuth authentication modes)",
+          "description": "Google OAuth client ID (required for loopback-oauth and service-account modes)",
           "placeholder": "123456789-abcdefghijk.apps.googleusercontent.com",
-          "isRequired": true,
-          "isSecret": false
+          "isRequired": false,
+          "isSecret": false,
+          "dependsOn": { "AUTH_MODE": ["loopback-oauth", "service-account"] }
         },
         {
           "name": "GOOGLE_CLIENT_SECRET",
@@ -184,7 +172,7 @@
           "value": "loopback-oauth",
           "description": "Authentication mode",
           "placeholder": "loopback-oauth",
-          "choices": ["loopback-oauth", "service-account", "dcr"],
+          "choices": ["loopback-oauth", "service-account", "authorization-server"],
           "isRequired": false,
           "isSecret": false
         },
@@ -195,7 +183,7 @@
           "isRequired": false,
           "isSecret": false,
           "default": "false",
-          "dependsOn": { "AUTH_MODE": ["loopback-oauth", "dcr"] }
+          "dependsOn": { "AUTH_MODE": ["loopback-oauth"] }
         },
         {
           "name": "REDIRECT_URI",
@@ -206,12 +194,60 @@
           "dependsOn": { "AUTH_MODE": ["loopback-oauth"] }
         },
         {
-          "name": "DCR_STORE_URI",
-          "description": "DCR client storage URI (for self-hosted DCR mode)",
-          "placeholder": "file+shared://~/.mcp-z/dcr.json",
+          "name": "AUTHORIZATION_SERVER_URL",
+          "description": "Authorization server RFC 8414 issuer URL (required for authorization-server mode)",
+          "placeholder": "https://auth.example.com/api/auth",
           "isRequired": false,
           "isSecret": false,
-          "dependsOn": { "AUTH_MODE": ["dcr"] }
+          "dependsOn": { "AUTH_MODE": ["authorization-server"] }
+        },
+        {
+          "name": "AUTHORIZATION_SERVER_CLIENT_ID",
+          "description": "MCP server client ID at the authorization server (required for authorization-server mode)",
+          "placeholder": "mcp-sheets",
+          "isRequired": false,
+          "isSecret": false,
+          "dependsOn": { "AUTH_MODE": ["authorization-server"] }
+        },
+        {
+          "name": "AUTHORIZATION_SERVER_CLIENT_SECRET",
+          "description": "MCP server client secret at the authorization server (required for authorization-server mode; env only)",
+          "placeholder": "secret",
+          "isRequired": false,
+          "isSecret": true,
+          "dependsOn": { "AUTH_MODE": ["authorization-server"] }
+        },
+        {
+          "name": "AUTHORIZATION_SERVER_AUDIENCE",
+          "description": "Expected token audience override (optional for authorization-server mode)",
+          "placeholder": "https://api.example.com",
+          "isRequired": false,
+          "isSecret": false,
+          "dependsOn": { "AUTH_MODE": ["authorization-server"] }
+        },
+        {
+          "name": "TOKEN_EXCHANGE_URL",
+          "description": "Token exchange endpoint override (optional for authorization-server mode)",
+          "placeholder": "https://auth.example.com/exchange",
+          "isRequired": false,
+          "isSecret": false,
+          "dependsOn": { "AUTH_MODE": ["authorization-server"] }
+        },
+        {
+          "name": "TOKEN_EXCHANGE_PARAMS",
+          "description": "Extra form-encoded token exchange parameters (optional for authorization-server mode)",
+          "placeholder": "connection=google-oauth2",
+          "isRequired": false,
+          "isSecret": false,
+          "dependsOn": { "AUTH_MODE": ["authorization-server"] }
+        },
+        {
+          "name": "TOKEN_EXCHANGE_TOKEN_FIELD",
+          "description": "Form field carrying the subject token (optional for authorization-server mode, default: subject_token)",
+          "placeholder": "subject_token",
+          "isRequired": false,
+          "isSecret": false,
+          "dependsOn": { "AUTH_MODE": ["authorization-server"] }
         },
         {
           "name": "RESOURCE_STORE_URI",
@@ -229,7 +265,7 @@
         },
         {
           "name": "BASE_URL",
-          "description": "Base URL for HTTP transport (used for OAuth/DCR endpoints and file links)",
+          "description": "Base URL for HTTP transport (used for OAuth endpoints and file links)",
           "placeholder": "http://localhost:{PORT}",
           "isRequired": false,
           "isSecret": false
@@ -256,7 +292,7 @@
           "type": "named",
           "name": "--auth",
           "description": "Authentication mode",
-          "choices": ["loopback-oauth", "service-account", "dcr"]
+          "choices": ["loopback-oauth", "service-account", "authorization-server"]
         },
         {
           "type": "named",
@@ -275,8 +311,33 @@
         },
         {
           "type": "named",
-          "name": "--dcr-store-uri",
-          "description": "DCR client storage URI (for self-hosted DCR mode)"
+          "name": "--authorization-server-url",
+          "description": "Authorization server RFC 8414 issuer URL (for authorization-server mode)"
+        },
+        {
+          "type": "named",
+          "name": "--authorization-server-client-id",
+          "description": "MCP server client ID at the authorization server (for authorization-server mode)"
+        },
+        {
+          "type": "named",
+          "name": "--authorization-server-audience",
+          "description": "Expected token audience override (for authorization-server mode)"
+        },
+        {
+          "type": "named",
+          "name": "--token-exchange-url",
+          "description": "Token exchange endpoint override (for authorization-server mode)"
+        },
+        {
+          "type": "named",
+          "name": "--token-exchange-params",
+          "description": "Extra form-encoded token exchange parameters (for authorization-server mode)"
+        },
+        {
+          "type": "named",
+          "name": "--token-exchange-token-field",
+          "description": "Form field carrying the subject token (for authorization-server mode)"
         },
         {
           "type": "named",
@@ -286,7 +347,7 @@
         {
           "type": "named",
           "name": "--base-url",
-          "description": "Override base URL for HTTP transport (used for OAuth/DCR endpoints and file links)"
+          "description": "Override base URL for HTTP transport (used for OAuth endpoints and file links)"
         },
         {
           "type": "named",

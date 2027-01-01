@@ -3,22 +3,24 @@
 import { sheets as sheetsApi } from '@googleapis/sheets';
 import type { EnrichedExtra } from '@mcp-z/oauth-google';
 import { schemas } from '@mcp-z/oauth-google';
+import type { Readable } from 'stream';
 import { pipeline } from 'stream';
 
 const { AuthRequiredBranchSchema } = schemas;
 
 import type { CallToolResult, ToolModule } from '@mcp-z/server';
-import { ProtocolError, ProtocolErrorCode } from '@mcp-z/server';
+import { openFileSource, ProtocolError, ProtocolErrorCode } from '@mcp-z/server';
 import { parse } from 'csv-parse';
 import { z } from 'zod';
-import { NATIVE_DATE_POINTER } from '../../constants.ts';
+import { MAX_CSV_RECORD_SIZE, MAX_SPREADSHEET_CELLS, NATIVE_DATE_POINTER } from '../../constants.ts';
 import { googleAuth } from '../../lib/google-auth.ts';
 import { A1NotationSchema, SheetGidOutput, SheetGidSchema, SpreadsheetIdOutput, SpreadsheetIdSchema } from '../../schemas/index.ts';
-import { getCsvReadStream, sourceTransport } from '../../spreadsheet/csv-streaming.ts';
 import type { StorageExtra } from '../../types.ts';
 
 /** Batch size for Sheets API calls (1000 rows × avg 10 cols = 10K cells, well under 40K limit) */
 const BATCH_SIZE = 1000;
+/** Most text held for one update: the whole file is kept in memory until it is known to be good, and this fits a 512 MB heap. Google recommends about 2 MB per request. */
+const MAX_TOTAL_CHARS = 50_000_000;
 
 const inputSchema = z.object({
   id: SpreadsheetIdSchema,
@@ -60,14 +62,21 @@ async function handler({ id, gid, sourceUri, startRange, valueInputOption = 'USE
   const logger = extra.logger;
   logger.info('sheets.values.csv-update called', { id, gid, sourceUri, startRange, valueInputOption, sourceHasHeaders });
 
+  let readStream: Readable | undefined;
+  let parser: ReturnType<typeof parse> | undefined;
+  const requestSignal = extra.mcpReq?.signal;
+
   try {
     const sheets = sheetsApi({ version: 'v4', auth: googleAuth(extra.authContext.auth) });
 
     // Get spreadsheet and sheet info in single API call
-    const spreadsheetResponse = await sheets.spreadsheets.get({
-      spreadsheetId: id,
-      fields: 'properties.title,spreadsheetUrl,sheets.properties.sheetId,sheets.properties.title',
-    });
+    const spreadsheetResponse = await sheets.spreadsheets.get(
+      {
+        spreadsheetId: id,
+        fields: 'properties.title,spreadsheetUrl,sheets.properties.sheetId,sheets.properties.title',
+      },
+      requestSignal ? { signal: requestSignal } : undefined
+    );
 
     const spreadsheetData = spreadsheetResponse.data;
 
@@ -83,12 +92,15 @@ async function handler({ id, gid, sourceUri, startRange, valueInputOption = 'USE
     let sourceHeaders: string[] = [];
     const allRows: (string | number | boolean | null)[][] = [];
     let totalCols = 0;
+    let totalCells = 0;
+    let totalChars = 0;
 
     // Get readable stream from CSV URI (no temp files!)
-    const readStream = await getCsvReadStream(sourceUri, sourceTransport(extra));
+    const stdio = extra.storageContext?.transport?.type === 'stdio';
+    readStream = (await openFileSource(sourceUri, { allowLocalFiles: stdio, allowPrivateAddresses: stdio, signal: requestSignal })).stream;
 
     // Create CSV parser with native streaming
-    const parser = pipeline(
+    parser = pipeline(
       readStream,
       parse({
         columns: !!sourceHasHeaders, // Parse first row as column names if source has headers
@@ -96,12 +108,14 @@ async function handler({ id, gid, sourceUri, startRange, valueInputOption = 'USE
         trim: true,
         cast: true, // Auto-convert numbers/booleans
         relax_column_count: true,
+        max_record_size: MAX_CSV_RECORD_SIZE,
       }),
       () => {} // a source error destroys the parser with that error, which the loop below throws
     );
 
     // Stream and collect all rows (with batching for very large files)
     for await (const record of parser) {
+      let row: (string | number | boolean | null)[];
       if (sourceHasHeaders) {
         // Extract source headers from first record
         if (sourceHeaders.length === 0) {
@@ -112,17 +126,27 @@ async function handler({ id, gid, sourceUri, startRange, valueInputOption = 'USE
 
         // Convert record to row array (exclude source headers from data range)
         // CSV values are strings/numbers/booleans/nulls from the parser
-        const row = sourceHeaders.map((header) => (record as Record<string, string | number | boolean | null>)[header] ?? null);
-        allRows.push(row);
+        row = sourceHeaders.map((header) => (record as Record<string, string | number | boolean | null>)[header] ?? null);
       } else {
         // sourceHasHeaders=false: record is an array, include all rows (including first row)
-        const row = record as (string | number | boolean | null)[];
-        allRows.push(row);
+        row = record as (string | number | boolean | null)[];
 
         if (totalCols === 0) {
           totalCols = row.length;
         }
       }
+
+      totalCells += Math.max(row.length, 1);
+      if (totalCells > MAX_SPREADSHEET_CELLS) {
+        throw new Error(`CSV exceeds Google Sheets limit of ${MAX_SPREADSHEET_CELLS.toLocaleString('en-US')} cells`);
+      }
+      for (const cell of row) {
+        if (typeof cell === 'string') totalChars += cell.length;
+      }
+      if (totalChars > MAX_TOTAL_CHARS) {
+        throw new Error(`CSV exceeds maximum update payload size of ${MAX_TOTAL_CHARS.toLocaleString('en-US')} characters`);
+      }
+      allRows.push(row);
     }
 
     if (allRows.length === 0) {
@@ -153,13 +177,16 @@ async function handler({ id, gid, sourceUri, startRange, valueInputOption = 'USE
     logger.info('sheets.values.csv-update batching', { totalBatches: batchRequests.length, batchSize: BATCH_SIZE });
 
     // Execute batch update
-    const batchUpdateResponse = await sheets.spreadsheets.values.batchUpdate({
-      spreadsheetId: id,
-      requestBody: {
-        valueInputOption,
-        data: batchRequests,
+    const batchUpdateResponse = await sheets.spreadsheets.values.batchUpdate(
+      {
+        spreadsheetId: id,
+        requestBody: {
+          valueInputOption,
+          data: batchRequests,
+        },
       },
-    });
+      requestSignal ? { signal: requestSignal } : undefined
+    );
 
     const totalUpdatedCells = batchUpdateResponse.data.totalUpdatedCells || 0;
     const totalUpdatedRows = batchUpdateResponse.data.totalUpdatedRows || 0;
@@ -193,6 +220,9 @@ async function handler({ id, gid, sourceUri, startRange, valueInputOption = 'USE
     throw new ProtocolError(ProtocolErrorCode.InternalError, `Error updating values from CSV: ${message}`, {
       stack: error instanceof Error ? error.stack : undefined,
     });
+  } finally {
+    readStream?.destroy();
+    parser?.destroy();
   }
 }
 

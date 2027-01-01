@@ -123,9 +123,9 @@ Example (http) - Create .mcp.json:
 }
 ```
 
-Local (default): omit REDIRECT_URI → ephemeral loopback, no sign-in is asked for on localhost. Cloud: use `--auth=dcr` (see [DCR](#dcr-self-hosted)). Over HTTP without `--auth=dcr`, the server refuses to start when `--base-url` or `REDIRECT_URI` names a host that is not loopback (localhost, 127.0.0.0/8, ::1).
+Local (default): omit REDIRECT_URI → ephemeral loopback, no sign-in is asked for on localhost. Cloud: use `--auth=authorization-server` (see [Authorization Server](#authorization-server)). Over HTTP without `--auth=authorization-server`, the server refuses to start when `--base-url` or `REDIRECT_URI` names a host that is not loopback (localhost, 127.0.0.0/8, ::1).
 
-A server without sign-in gives every caller that can reach it the saved Google account. A proxy or tunnel in front of such a server makes its callers the saved account too, so put `--auth=dcr` on any server a proxy or tunnel can reach.
+A server without sign-in gives every caller that can reach it the saved Google account. A proxy or tunnel in front of such a server makes its callers the saved account too, so put `--auth=authorization-server` on any server a proxy or tunnel can reach.
 
 Note: the `start` block is a helper in `npx @mcp-z/cli up` for starting an HTTP server from your `.mcp.json`. See [@mcp-z/cli](https://github.com/mcp-z/cli) for details.
 
@@ -153,38 +153,22 @@ Example:
 }
 ```
 
-### DCR (self-hosted)
+### Authorization Server
 
-HTTP only. Requires a public base URL.
+HTTP only. Delegates sign-in to a separate authorization server (any service that publishes RFC 8414 metadata; see [`@mcp-z/oauth`'s tested Better Auth example](https://github.com/mcp-z/oauth#example-service-better-auth)). No `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` is needed on the MCP server in this mode.
 
-```json
-{
-  "mcpServers": {
-    "sheets-dcr": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "@mcp-z/mcp-sheets",
-        "--auth=dcr",
-        "--port=3456",
-        "--base-url=https://oauth.example.com"
-      ],
-      "env": {
-        "GOOGLE_CLIENT_ID": "your-client-id",
-        "GOOGLE_CLIENT_SECRET": "your-client-secret"
-      }
-    }
-  }
-}
+```bash
+AUTHORIZATION_SERVER_CLIENT_SECRET=your-client-secret \
+  npx -y @mcp-z/mcp-sheets \
+  --port=3456 \
+  --base-url=https://mcp.example.com \
+  --auth=authorization-server \
+  --authorization-server-url=https://auth.example.com/api/auth \
+  --authorization-server-client-id=mcp-sheets \
+  --token-exchange-url=https://auth.example.com/exchange
 ```
 
-Running a server with `--auth=dcr` on the internet is not advised yet: a coming release strengthens its sign-in.
-
-`--auth=dcr` turns on sign-in and accepts Client ID Metadata Documents, which MCP 2026-07-28 recommends, as well as DCR, which it deprecates.
-
-In `--auth=dcr` mode, every request to `/mcp` needs a bearer token issued by the server's own `/oauth/register` and `/oauth/authorize` flow; a request without a valid one gets 401 with a `WWW-Authenticate` challenge that points clients to it.
-
-In `--auth=dcr` mode, `/oauth/register` accepts anonymous registrations with no limit, and stored registrations do not expire. If you expose the server to the internet, limit that endpoint in your reverse proxy.
+In `--auth=authorization-server` mode, every request to `/mcp` needs a bearer token issued for this server by the configured authorization server; a request without a valid one gets `401` with a `WWW-Authenticate` challenge pointing clients to `/.well-known/oauth-protected-resource/mcp`. Clients discover the authorization server from that metadata and sign in with CIMD or DCR. Keep `AUTHORIZATION_SERVER_CLIENT_SECRET` in the environment or your private `.env` file (it is refused as a CLI argument).
 
 ## How to use
 
@@ -259,7 +243,7 @@ See [`server.json`](https://github.com/mcp-z/mcp-sheets/blob/master/server.json)
 
 ## Storage backends
 
-OAuth tokens (`TOKEN_STORE_URI`) and DCR registrations (`DCR_STORE_URI`) are stored through [keyv-registry](https://www.npmjs.com/package/keyv-registry), which picks an adapter from the URI protocol.
+OAuth tokens (`TOKEN_STORE_URI`) are stored through [keyv-registry](https://www.npmjs.com/package/keyv-registry), which picks an adapter from the URI protocol.
 
 The default is a JSON file under `~/.mcp-z/` (`file+shared://`), written under a lock so several mcp-z servers and the cli can share `.mcp-z/tokens.json` without undoing each other's sign-ins; upgrade them together, because an older one still rewrites the whole file. `file://` (keyv-file) and `memory://` also work with no extra setup.
 

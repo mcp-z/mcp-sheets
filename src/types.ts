@@ -1,4 +1,4 @@
-import type { CachedToken, DcrConfig, OAuthConfig } from '@mcp-z/oauth-google';
+import type { CachedToken, OAuthConfig } from '@mcp-z/oauth-google';
 import type { BaseServerConfig, MiddlewareLayer, PromptModule, ResourceModule, Logger as ServerLogger, ToolModule } from '@mcp-z/server';
 import type { Keyv } from 'keyv';
 import type { OAuthAdapters } from './setup/oauth-google.ts';
@@ -8,20 +8,18 @@ export type Logger = Pick<Console, 'info' | 'error' | 'warn' | 'debug'>;
 /**
  * Composes transport config, OAuth config, and application-level config
  */
-export interface ServerConfig extends BaseServerConfig, OAuthConfig {
-  logLevel: string;
-  baseDir: string;
-  name: string;
-  version: string;
-  repositoryUrl: string;
+export type ServerConfig = BaseServerConfig &
+  OAuthConfig & {
+    logLevel: string;
+    baseDir: string;
+    name: string;
+    version: string;
+    repositoryUrl: string;
 
-  // File serving configuration for CSV exports
-  resourceStoreUri: string;
-  baseUrl?: string;
-
-  // DCR configuration (when auth === 'dcr')
-  dcrConfig?: DcrConfig;
-}
+    // File serving configuration for CSV exports
+    resourceStoreUri: string;
+    baseUrl?: string;
+  };
 
 export interface StorageContext {
   resourceStoreUri: string;

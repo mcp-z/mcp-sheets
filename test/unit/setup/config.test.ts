@@ -1,9 +1,16 @@
 import '../../lib/env-loader.ts';
+import type { ServerConfig } from '@mcp-z/mcp-sheets';
 import { setup } from '@mcp-z/mcp-sheets';
 import assert from 'assert';
 import { readFileSync } from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
+
+type LocalServerConfig = Extract<ServerConfig, { auth: 'loopback-oauth' | 'service-account' }>;
+const local = (config: ServerConfig): LocalServerConfig => {
+  assert.notStrictEqual(config.auth, 'authorization-server');
+  return config as LocalServerConfig;
+};
 
 describe('setup.parseConfig', () => {
   it('defaults to stdio transport with no args or env', () => {
@@ -16,21 +23,25 @@ describe('setup.parseConfig', () => {
   });
 
   it('defaults headless to true for tests', () => {
-    const config = setup.parseConfig([], {
-      GOOGLE_CLIENT_ID: 'test-client-id',
-      GOOGLE_CLIENT_SECRET: 'test-client-secret',
-      HEADLESS: 'true', // Explicit HEADLESS env var (no NODE_ENV magic)
-    });
+    const config = local(
+      setup.parseConfig([], {
+        GOOGLE_CLIENT_ID: 'test-client-id',
+        GOOGLE_CLIENT_SECRET: 'test-client-secret',
+        HEADLESS: 'true', // Explicit HEADLESS env var (no NODE_ENV magic)
+      })
+    );
 
     assert.strictEqual(config.headless, true);
   });
 
   it('uses --headless CLI arg to override env var', () => {
-    const config = setup.parseConfig(['--headless'], {
-      GOOGLE_CLIENT_ID: 'test-client-id',
-      GOOGLE_CLIENT_SECRET: 'test-client-secret',
-      HEADLESS: 'false', // Env says false, but CLI arg overrides
-    });
+    const config = local(
+      setup.parseConfig(['--headless'], {
+        GOOGLE_CLIENT_ID: 'test-client-id',
+        GOOGLE_CLIENT_SECRET: 'test-client-secret',
+        HEADLESS: 'false', // Env says false, but CLI arg overrides
+      })
+    );
 
     // CLI arg --headless should override HEADLESS env var
     assert.strictEqual(config.headless, true);
@@ -42,7 +53,7 @@ describe('setup.parseConfig', () => {
       GOOGLE_CLIENT_SECRET: 'test-client-secret',
     };
 
-    const config = setup.parseConfig([], testEnv);
+    const config = local(setup.parseConfig([], testEnv));
 
     assert.strictEqual(config.clientId, 'test-client-id');
     assert.strictEqual(config.clientSecret, 'test-client-secret');
@@ -59,10 +70,12 @@ describe('setup.parseConfig', () => {
   });
 
   it('parses HTTP port from CLI --port flag', () => {
-    const config = setup.parseConfig(['--port=4000'], {
-      GOOGLE_CLIENT_ID: 'test-client-id',
-      GOOGLE_CLIENT_SECRET: 'test-client-secret',
-    });
+    const config = local(
+      setup.parseConfig(['--port=4000'], {
+        GOOGLE_CLIENT_ID: 'test-client-id',
+        GOOGLE_CLIENT_SECRET: 'test-client-secret',
+      })
+    );
 
     assert.strictEqual(config.transport.type, 'http');
     assert.strictEqual(config.transport.port, 4000);
@@ -71,11 +84,13 @@ describe('setup.parseConfig', () => {
   });
 
   it('parses HTTP port from PORT env var', () => {
-    const config = setup.parseConfig([], {
-      PORT: '4000',
-      GOOGLE_CLIENT_ID: 'test-client-id',
-      GOOGLE_CLIENT_SECRET: 'test-client-secret',
-    });
+    const config = local(
+      setup.parseConfig([], {
+        PORT: '4000',
+        GOOGLE_CLIENT_ID: 'test-client-id',
+        GOOGLE_CLIENT_SECRET: 'test-client-secret',
+      })
+    );
 
     assert.strictEqual(config.transport.type, 'http');
     assert.strictEqual(config.transport.port, 4000);
@@ -84,11 +99,13 @@ describe('setup.parseConfig', () => {
   });
 
   it('CLI --port flag overrides PORT env var', () => {
-    const config = setup.parseConfig(['--port=5000'], {
-      PORT: '4000',
-      GOOGLE_CLIENT_ID: 'test-client-id',
-      GOOGLE_CLIENT_SECRET: 'test-client-secret',
-    });
+    const config = local(
+      setup.parseConfig(['--port=5000'], {
+        PORT: '4000',
+        GOOGLE_CLIENT_ID: 'test-client-id',
+        GOOGLE_CLIENT_SECRET: 'test-client-secret',
+      })
+    );
 
     assert.strictEqual(config.transport.type, 'http');
     assert.strictEqual(config.transport.port, 5000); // CLI flag wins
@@ -96,13 +113,25 @@ describe('setup.parseConfig', () => {
     assert.strictEqual(config.redirectUri, undefined);
   });
 
-  it('parses --redirect-uri when explicitly provided', () => {
-    const config = setup.parseConfig(['--redirect-uri=https://example.com/callback'], {
-      GOOGLE_CLIENT_ID: 'test-client-id',
-      GOOGLE_CLIENT_SECRET: 'test-client-secret',
-    });
+  it('parses --redirect-uri when explicitly provided over HTTP', () => {
+    const config = local(
+      setup.parseConfig(['--port=4000', '--redirect-uri=https://example.com/callback'], {
+        GOOGLE_CLIENT_ID: 'test-client-id',
+        GOOGLE_CLIENT_SECRET: 'test-client-secret',
+      })
+    );
 
     assert.strictEqual(config.redirectUri, 'https://example.com/callback');
+  });
+
+  it('parses --auth=authorization-server without GOOGLE_CLIENT_ID', () => {
+    const config = setup.parseConfig(['--port=4000', '--base-url=https://mcp.example.com', '--auth=authorization-server', '--authorization-server-url=https://auth.example.com', '--authorization-server-client-id=mcp-sheets'], { AUTHORIZATION_SERVER_CLIENT_SECRET: 'test-secret' });
+
+    assert.strictEqual(config.auth, 'authorization-server');
+    assert.ok(config.auth === 'authorization-server');
+    assert.strictEqual(config.authorizationServer.issuer, 'https://auth.example.com');
+    assert.strictEqual(config.authorizationServer.resource, 'https://mcp.example.com/mcp');
+    assert.strictEqual(config.authorizationServer.clientId, 'mcp-sheets');
   });
 
   it('parses --stdio explicitly', () => {
@@ -148,6 +177,17 @@ describe('setup.parseConfig', () => {
     });
 
     assert.strictEqual(config.logLevel, 'info');
+  });
+
+  it('refuses an argument without a value', () => {
+    for (const name of ['log-level', 'resource-store-uri', 'base-url']) {
+      for (const args of [[`--${name}=`], [`--${name}`], [`--${name}`, '--headless']]) assert.throws(() => setup.parseConfig(args, { GOOGLE_CLIENT_ID: 'x' }), new RegExp(`--${name} is empty or has no value`));
+    }
+  });
+
+  it('takes empty environment variables as not set', () => {
+    const env = { GOOGLE_CLIENT_ID: 'x' };
+    assert.deepStrictEqual(setup.parseConfig(['--port=3000'], { ...env, LOG_LEVEL: '', RESOURCE_STORE_URI: '', BASE_URL: '' }), setup.parseConfig(['--port=3000'], env));
   });
 
   it('parses LOG_LEVEL from env', () => {

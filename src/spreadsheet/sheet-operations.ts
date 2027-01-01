@@ -9,12 +9,13 @@ type ValueRange = sheets_v4.Schema$ValueRange;
  * The scan is bounded by the sheet's row count, advances by the requested chunk (Sheets omits trailing empty rows, so a short chunk says nothing about the next one),
  * and a failed read throws `Failed to read key columns from <range>: <message>` with the original as cause. Errors thrown by onRow are not wrapped.
  */
-export async function scanKeyColumnRows(sheets: sheets_v4.Sheets, spreadsheetId: string, sheetTitle: string, startCol: string, endCol: string, onRow: (cells: string[], rowNumber: number) => void): Promise<void> {
+export async function scanKeyColumnRows(sheets: sheets_v4.Sheets, spreadsheetId: string, sheetTitle: string, startCol: string, endCol: string, onRow: (cells: string[], rowNumber: number) => void, signal?: AbortSignal): Promise<void> {
   const chunkSize = 1000;
   let startRow = 2; // Start from row 2 (after header)
+  const requestOptions = signal ? { signal } : undefined;
 
   // Bound the scan by the grid so a read error is never mistaken for end of data
-  const meta = await sheets.spreadsheets.get({ spreadsheetId, fields: 'sheets.properties(title,gridProperties.rowCount)' });
+  const meta = await sheets.spreadsheets.get({ spreadsheetId, fields: 'sheets.properties(title,gridProperties.rowCount)' }, requestOptions);
   const rowCount = meta.data?.sheets?.find((s) => s.properties?.title === sheetTitle)?.properties?.gridProperties?.rowCount;
   if (typeof rowCount !== 'number') {
     throw new Error(`Could not read the row count of sheet "${sheetTitle}"`);
@@ -26,7 +27,7 @@ export async function scanKeyColumnRows(sheets: sheets_v4.Sheets, spreadsheetId:
 
     let rows: string[][];
     try {
-      const response = await sheets.spreadsheets.values.get({ spreadsheetId, range, majorDimension: 'ROWS' });
+      const response = await sheets.spreadsheets.values.get({ spreadsheetId, range, majorDimension: 'ROWS' }, requestOptions);
       rows = (response.data?.values || []) as string[][];
     } catch (error) {
       // The build target's Error constructor has no options argument, so set cause directly
@@ -118,27 +119,30 @@ export async function ensureTabAndHeaders(
     sheetTitle,
     requiredHeader = null as string[] | null,
     keyColumns = ['id'] as string[],
+    signal,
   }: {
     spreadsheetId: string;
     sheetTitle: string;
     requiredHeader?: string[] | null;
     keyColumns?: string[];
+    signal?: AbortSignal;
   }
 ) {
   if (!sheets) throw new Error('ensureTabAndHeaders: sheets is required');
   if (!spreadsheetId) throw new Error('ensureTabAndHeaders: spreadsheetId is required');
   if (!sheetTitle) throw new Error('ensureTabAndHeaders: sheetTitle is required');
 
+  const requestOptions = signal ? { signal } : undefined;
   const defaultHeader = ['id', 'provider', 'threadId', 'to', 'from', 'cc', 'bcc', 'date', 'subject', 'labels', 'snippet', 'body'];
   const header = Array.isArray(requiredHeader) && requiredHeader.length ? requiredHeader : defaultHeader;
 
-  const resp = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${sheetTitle}!1:1`, majorDimension: 'ROWS' });
+  const resp = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${sheetTitle}!1:1`, majorDimension: 'ROWS' }, requestOptions);
   const vr = resp.data as ValueRange;
   const values = ((vr?.values || [])[0] || []) as string[];
   const existingHeader: string[] | null = values.length ? values : null;
 
   if (!existingHeader) {
-    await sheets.spreadsheets.values.append({ spreadsheetId, range: `${sheetTitle}!A1`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: [header] } });
+    await sheets.spreadsheets.values.append({ spreadsheetId, range: `${sheetTitle}!A1`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: [header] } }, requestOptions);
     return { header, keySet: new Set<string>() };
   }
 
@@ -153,7 +157,7 @@ export async function ensureTabAndHeaders(
   }
 
   if (mergedHeader.length !== existingHeader.length) {
-    await sheets.spreadsheets.values.update({ spreadsheetId, range: `${sheetTitle}!1:1`, valueInputOption: 'RAW', requestBody: { values: [mergedHeader] } });
+    await sheets.spreadsheets.values.update({ spreadsheetId, range: `${sheetTitle}!1:1`, valueInputOption: 'RAW', requestBody: { values: [mergedHeader] } }, requestOptions);
   }
 
   const keySet = new Set<string>();
@@ -176,29 +180,37 @@ export async function ensureTabAndHeaders(
   const startCol = a1Col(minIdx + 1);
   const endCol = a1Col(maxIdx + 1);
 
-  await scanKeyColumnRows(sheets, spreadsheetId, sheetTitle, startCol, endCol, (row) => {
-    // Use the same key generation logic as appendRows for consistency
-    const lower = mergedHeader.map((h) => String(h ?? '').toLowerCase());
-    const provHeaderIdx = lower.indexOf('provider');
-    let idHeaderIdx = lower.indexOf('messageid');
-    if (idHeaderIdx === -1) idHeaderIdx = lower.indexOf('id');
+  await scanKeyColumnRows(
+    sheets,
+    spreadsheetId,
+    sheetTitle,
+    startCol,
+    endCol,
+    (row) => {
+      // Use the same key generation logic as appendRows for consistency
+      const lower = mergedHeader.map((h) => String(h ?? '').toLowerCase());
+      const provHeaderIdx = lower.indexOf('provider');
+      let idHeaderIdx = lower.indexOf('messageid');
+      if (idHeaderIdx === -1) idHeaderIdx = lower.indexOf('id');
 
-    let compositeKey: string;
+      let compositeKey: string;
 
-    if (provHeaderIdx >= 0 && idHeaderIdx >= 0) {
-      // Special case: if both provider and id columns exist, use them
-      const providerOffset = provHeaderIdx - minIdx;
-      const idOffset = idHeaderIdx - minIdx;
-      const providerVal = providerOffset >= 0 ? String(row[providerOffset] ?? '').trim() : '';
-      const messageVal = idOffset >= 0 ? String(row[idOffset] ?? '').trim() : '';
-      compositeKey = [providerVal, messageVal].join('\\');
-    } else {
-      // General case: use the specified key columns
-      const comps = keyColsIdx.map((i) => (i < 0 ? '' : String(row[i - minIdx] ?? '').trim()));
-      compositeKey = comps.join('\\');
-    }
+      if (provHeaderIdx >= 0 && idHeaderIdx >= 0) {
+        // Special case: if both provider and id columns exist, use them
+        const providerOffset = provHeaderIdx - minIdx;
+        const idOffset = idHeaderIdx - minIdx;
+        const providerVal = providerOffset >= 0 ? String(row[providerOffset] ?? '').trim() : '';
+        const messageVal = idOffset >= 0 ? String(row[idOffset] ?? '').trim() : '';
+        compositeKey = [providerVal, messageVal].join('\\');
+      } else {
+        // General case: use the specified key columns
+        const comps = keyColsIdx.map((i) => (i < 0 ? '' : String(row[i - minIdx] ?? '').trim()));
+        compositeKey = comps.join('\\');
+      }
 
-    if (compositeKey.replace(/\\+/g, '') !== '') keySet.add(compositeKey);
-  });
+      if (compositeKey.replace(/\\+/g, '') !== '') keySet.add(compositeKey);
+    },
+    signal
+  );
   return { header: mergedHeader, keySet, keyColumnsIdx: keyColsIdx };
 }

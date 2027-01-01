@@ -29,15 +29,15 @@ describe('HTTP without sign-in (sheets)', () => {
     throw new Error('the server exited cleanly but should have refused to start');
   }
 
-  it('refuses to start on a baseUrl that is not loopback and says to use --auth=dcr', async () => {
+  it('refuses to start on a baseUrl that is not loopback and says to use --auth=authorization-server', async () => {
     const stderr = await refused(['--headless', '--port=39871', '--base-url=https://mcp.example.com']);
     assert.ok(stderr.includes('not a loopback host'), stderr);
-    assert.ok(stderr.includes('--auth=dcr'), stderr);
+    assert.ok(stderr.includes('--auth=authorization-server'), stderr);
   });
 
-  it('refuses to start on a redirectUri that is not loopback and says to use --auth=dcr', async () => {
+  it('refuses to start on a redirectUri that is not loopback and says to use --auth=authorization-server', async () => {
     const stderr = await refused(['--headless', '--port=39872', '--redirect-uri=https://mcp.example.com/oauth/callback']);
     assert.ok(stderr.includes('not a loopback host'), stderr);
-    assert.ok(stderr.includes('--auth=dcr'), stderr);
+    assert.ok(stderr.includes('--auth=authorization-server'), stderr);
   });
 });

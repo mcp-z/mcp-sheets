@@ -17,27 +17,27 @@ describe('setup.createDefaultRuntime - exposed without sign-in', () => {
     return { ...setup.parseConfig(['--headless', '--port=3999', ...args], environment), baseDir };
   }
 
-  async function startsFor(args: string[]): Promise<void> {
-    const runtime = await setup.createDefaultRuntime(httpConfig(args));
+  async function startsFor(args: string[], environment: Record<string, string | undefined> = env): Promise<void> {
+    const runtime = await setup.createDefaultRuntime(httpConfig(args, environment));
     await runtime.close();
   }
 
-  it('refuses a baseUrl on a host that is not loopback and says to use --auth=dcr', async () => {
-    await assert.rejects(startsFor(['--base-url=https://mcp.example.com']), /baseUrl names "mcp\.example\.com".*--auth=dcr/);
+  it('refuses a baseUrl on a host that is not loopback and says to use --auth=authorization-server', async () => {
+    await assert.rejects(startsFor(['--base-url=https://mcp.example.com']), /baseUrl names "mcp\.example\.com".*--auth=authorization-server/);
   });
 
-  it('refuses a redirectUri on a host that is not loopback and says to use --auth=dcr', async () => {
-    await assert.rejects(startsFor(['--redirect-uri=https://mcp.example.com/oauth/callback']), /redirectUri names "mcp\.example\.com".*--auth=dcr/);
+  it('refuses a redirectUri on a host that is not loopback and says to use --auth=authorization-server', async () => {
+    await assert.rejects(startsFor(['--redirect-uri=https://mcp.example.com/oauth/callback']), /redirectUri names "mcp\.example\.com".*--auth=authorization-server/);
   });
 
   it('refuses a public IP address and a private network address', async () => {
-    await assert.rejects(startsFor(['--base-url=http://8.8.8.8:3999']), /--auth=dcr/);
-    await assert.rejects(startsFor(['--base-url=http://192.168.1.20:3999']), /--auth=dcr/);
+    await assert.rejects(startsFor(['--base-url=http://8.8.8.8:3999']), /--auth=authorization-server/);
+    await assert.rejects(startsFor(['--base-url=http://192.168.1.20:3999']), /--auth=authorization-server/);
   });
 
   it('refuses a host that only starts like a loopback one', async () => {
-    await assert.rejects(startsFor(['--base-url=http://localhost.example.com']), /--auth=dcr/);
-    await assert.rejects(startsFor(['--base-url=http://127.0.0.1.example.com']), /--auth=dcr/);
+    await assert.rejects(startsFor(['--base-url=http://localhost.example.com']), /--auth=authorization-server/);
+    await assert.rejects(startsFor(['--base-url=http://127.0.0.1.example.com']), /--auth=authorization-server/);
   });
 
   it('starts with no baseUrl or redirectUri', async () => {
@@ -51,8 +51,10 @@ describe('setup.createDefaultRuntime - exposed without sign-in', () => {
     }
   });
 
-  it('starts on a public host with --auth=dcr', async () => {
-    await startsFor(['--auth=dcr', '--base-url=https://mcp.example.com']);
+  it('starts on a public host with --auth=authorization-server', async () => {
+    await startsFor(['--auth=authorization-server', '--base-url=https://mcp.example.com', '--authorization-server-url=https://auth.example.com', '--authorization-server-client-id=mcp-sheets'], {
+      AUTHORIZATION_SERVER_CLIENT_SECRET: 'test-secret',
+    });
   });
 
   it('does not apply over stdio', async () => {
@@ -87,13 +89,13 @@ describe('setup.createStorageLayer', () => {
     assert.ok(tool);
     const extra = createExtra('stdio');
     delete (extra as { storageContext?: unknown }).storageContext;
-    await assert.rejects((tool.handler as (params: unknown, extra: unknown) => Promise<unknown>)({ sourceUri: 'file:///etc/hosts' }, extra), /not available over HTTP/);
+    await assert.rejects((tool.handler as (params: unknown, extra: unknown) => Promise<unknown>)({ sourceUri: 'file:///etc/hosts' }, extra), /file:\/\/ sources are not accepted/);
     assert.deepEqual((extra as unknown as { storageContext: { transport: unknown } }).storageContext.transport, { type: 'http', port: 1 });
   });
 
   it('treats a tool run without the layer as HTTP', async () => {
     const extra = createExtra('stdio');
     delete (extra as { storageContext?: unknown }).storageContext;
-    await assert.rejects(mcp.toolFactories.csvGetColumns().handler({ sourceUri: 'file:///etc/hosts' }, extra), /not available over HTTP/);
+    await assert.rejects(mcp.toolFactories.csvGetColumns().handler({ sourceUri: 'file:///etc/hosts' }, extra), /file:\/\/ sources are not accepted/);
   });
 });

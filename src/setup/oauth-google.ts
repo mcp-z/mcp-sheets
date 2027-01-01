@@ -1,6 +1,6 @@
 import { AccountServer } from '@mcp-z/oauth';
-import type { CachedToken } from '@mcp-z/oauth-google';
-import { createDcrRouter, createLoopbackCallbackRouter, DcrOAuthProvider, DcrTokenVerifier, LoopbackOAuthProvider, ServiceAccountProvider } from '@mcp-z/oauth-google';
+import type { AuthorizationServerBearerAuth, CachedToken } from '@mcp-z/oauth-google';
+import { AuthorizationServerProvider, createLoopbackCallbackRouter, LoopbackOAuthProvider, ServiceAccountProvider } from '@mcp-z/oauth-google';
 import type { Logger, PromptModule, ToolModule } from '@mcp-z/server';
 import type { Router } from 'express';
 import type { Keyv } from 'keyv';
@@ -13,7 +13,6 @@ import type { ServerConfig } from '../types.ts';
 export interface OAuthRuntimeDeps {
   logger: Logger;
   tokenStore: Keyv<CachedToken>;
-  dcrStore?: Keyv<unknown>;
 }
 
 /**
@@ -29,13 +28,16 @@ export interface AuthMiddleware {
  * Result returned by createOAuthAdapters.
  */
 export interface OAuthAdapters {
-  primary: LoopbackOAuthProvider | ServiceAccountProvider | DcrOAuthProvider;
+  primary: LoopbackOAuthProvider | ServiceAccountProvider | AuthorizationServerProvider;
   middleware: AuthMiddleware;
   accountTools: ToolModule[];
   accountPrompts: PromptModule[];
-  dcrRouter?: Router;
-  /** Bearer gate for '/mcp' in DCR mode: every request is verified against this server's /oauth/verify. */
-  bearerAuth?: { verifier: DcrTokenVerifier; resourceMetadataUrl: string };
+  /** Bearer gate for '/mcp' in authorization-server mode, always with expectedResource. */
+  bearerAuth?: AuthorizationServerBearerAuth;
+  /** RFC 9728 protected resource metadata document and paths in authorization-server mode. */
+  protectedResourceMetadata?: ReturnType<AuthorizationServerProvider['protectedResourceMetadata']>;
+  /** Looks up the authorization server at HTTP startup so misconfiguration fails fast. */
+  start?: () => Promise<void>;
   loopbackRouter?: Router;
 }
 
@@ -43,10 +45,28 @@ export interface OAuthAdapters {
  * Create Sheets OAuth adapters and helpers.
  *
  * @param config Sheets server configuration.
- * @param deps Runtime dependencies (logger, token store, optional DCR store).
+ * @param deps Runtime dependencies (logger, token store).
  */
 export async function createOAuthAdapters(config: ServerConfig, deps: OAuthRuntimeDeps, baseUrl?: string): Promise<OAuthAdapters> {
-  const { logger, tokenStore, dcrStore } = deps;
+  const { logger, tokenStore } = deps;
+
+  if (config.auth === 'authorization-server') {
+    logger.debug('Creating authorization-server provider', { service: config.name });
+    const primary = new AuthorizationServerProvider({
+      authorizationServer: config.authorizationServer,
+      logger,
+    });
+    return {
+      primary,
+      middleware: primary.authMiddleware() as unknown as AuthMiddleware,
+      accountTools: [],
+      accountPrompts: [],
+      bearerAuth: primary.bearerAuth(),
+      protectedResourceMetadata: primary.protectedResourceMetadata(),
+      start: () => primary.start(),
+    };
+  }
+
   const oauthStaticConfig = {
     service: config.name,
     clientId: config.clientId,
@@ -59,51 +79,7 @@ export async function createOAuthAdapters(config: ServerConfig, deps: OAuthRunti
     ...(baseUrl && { baseUrl }),
   };
 
-  let primary: LoopbackOAuthProvider | ServiceAccountProvider | DcrOAuthProvider;
-
-  if (oauthStaticConfig.auth === 'dcr') {
-    logger.debug('Creating DCR provider', { service: oauthStaticConfig.service });
-
-    if (!dcrStore) {
-      throw new Error('DCR mode requires dcrStore to be configured');
-    }
-    if (!oauthStaticConfig.baseUrl) {
-      throw new Error('DCR mode requires baseUrl to be configured');
-    }
-
-    primary = new DcrOAuthProvider({
-      clientId: oauthStaticConfig.clientId,
-      ...(oauthStaticConfig.clientSecret && { clientSecret: oauthStaticConfig.clientSecret }),
-      scope: oauthStaticConfig.scope,
-      verifyEndpoint: `${oauthStaticConfig.baseUrl}/oauth/verify`,
-      logger,
-    });
-
-    const dcrRouter = createDcrRouter({
-      store: dcrStore,
-      issuerUrl: oauthStaticConfig.baseUrl,
-      baseUrl: oauthStaticConfig.baseUrl,
-      scopesSupported: oauthStaticConfig.scope.split(' '),
-      clientConfig: {
-        clientId: oauthStaticConfig.clientId,
-        ...(oauthStaticConfig.clientSecret && { clientSecret: oauthStaticConfig.clientSecret }),
-      },
-    });
-
-    const middleware = primary.authMiddleware();
-
-    return {
-      primary,
-      middleware: middleware as unknown as AuthMiddleware,
-      accountTools: [],
-      accountPrompts: [],
-      dcrRouter,
-      bearerAuth: {
-        verifier: new DcrTokenVerifier(`${oauthStaticConfig.baseUrl}/oauth/verify`),
-        resourceMetadataUrl: `${oauthStaticConfig.baseUrl}/.well-known/oauth-protected-resource/mcp`,
-      },
-    };
-  }
+  let primary: LoopbackOAuthProvider | ServiceAccountProvider;
 
   if (oauthStaticConfig.auth === 'service-account') {
     if (!oauthStaticConfig.serviceAccountKeyFile) {

@@ -32,5 +32,11 @@ export const NATIVE_DATE_GUIDANCE = [
   'Docs: https://developers.google.com/workspace/sheets/api/reference/rest/v4/DateTimeRenderOption and https://developers.google.com/workspace/sheets/api/reference/rest/v4/ValueInputOption',
 ].join(' ');
 
-// Default token and DCR stores: a JSON file several processes can share
+// Default token store: a JSON file several processes can share
 export const SHARED_FILE_PROTOCOL = 'file+shared:';
+
+// Google Sheets limit: 20 million cells per spreadsheet (https://support.google.com/drive/answer/37603)
+export const MAX_SPREADSHEET_CELLS = 20_000_000;
+
+// CSV record byte limit: Sheets allows up to 50,000 chars per cell and 18,278 columns per sheet; 10 MiB allows wide/dense rows while stopping endless cells
+export const MAX_CSV_RECORD_SIZE = 10 * 1024 * 1024;

@@ -1,5 +1,36 @@
 # Changelog
 
+## [2.9.0] - 2026-12-31
+
+### Breaking
+
+- The built-in sign-in server is gone: `--auth=dcr`, `--dcr-mode`, `--dcr-store-uri` and `--dcr-verify-url` (`DCR_MODE`, `DCR_STORE_URI`, `DCR_VERIFY_URL`). Each now stops the server, in every auth mode, with a message pointing to `--auth=authorization-server`.
+- `--redirect-uri` and `REDIRECT_URI` now stop a server that runs over stdio, where they never had an effect.
+- The settings listed under Added stop the server when they are set without `--auth=authorization-server` (with `@mcp-z/oauth` 3.0.1 or older, also when they are set to an empty value). `--auth` and `--base-url` without a value now stop it too, in every mode.
+- For programs that import this package: `ServerConfig` is a union on `auth` and has no `dcrConfig`; `createDcrStore`, `dcrStore` and `dcrRouter` are gone.
+- Requires `@mcp-z/oauth` and `@mcp-z/oauth-google` 3.
+
+### Added
+
+- `--auth=authorization-server` (HTTP only): your own authorization server signs people in, and each person's tools run with their own Google access. Settings: `--authorization-server-url`, `--authorization-server-client-id`, `AUTHORIZATION_SERVER_CLIENT_SECRET` (environment only), and optionally `--authorization-server-audience`, `--token-exchange-url`, `--token-exchange-params` and `--token-exchange-token-field`. The README has the setup.
+
+### Changed
+
+- Over stdio, CSV links now follow at most 5 redirects, as over HTTP (20 before).
+- A CSV link that sends nothing for 5 minutes now fails.
+- Cancelling a CSV tool call now stops the download, also before the link has answered, and the request to Google. A write already sent to Google may still be applied.
+
+### Fixed
+
+- Empty `RESOURCE_STORE_URI`, `LOG_LEVEL` and `BASE_URL` are taken as not set.
+- `--log-level` and `--resource-store-uri` without a value are refused. Before, a following option could be taken as the value.
+- `values-csv-update` now stops with an error, and writes nothing, once a CSV holds more than 20 million cells (the most a spreadsheet can hold) or more than 50 million characters of text (our limit, so one file cannot use up a small server's memory; split larger files). Before, an endless file could exhaust server memory.
+- `csv-get-columns`, `rows-csv-append` and `values-csv-update` now refuse a single CSV row longer than 10 MiB, so a cell that never ends no longer keeps the call running for ever.
+- Over HTTP, CSV links stored compressed (`Content-Encoding` `gzip`, `x-gzip`, `deflate` or `br`) are now decoded before they are read (`identity` counts as not compressed); any other encoding, or several at once, fails on both transports.
+- Over HTTP, CSV links are requested with `user-agent` and `accept` headers. 2.8.0 sent neither, and some sites answered 403.
+- A CSV link that answers with an error page that never ends is no longer downloaded after the call has failed.
+- Text with long runs of punctuation, unmatched brackets/parentheses, or thousands of formatting spans no longer triggers quadratic CPU time when parsing inline markdown or building text format runs. Well-formed links are found as before; of a broken one, such as `[a [b](url)` or a `<` that is never closed, now only the well-formed part is a link.
+
 ## [2.8.0] - 2026-12-31
 
 ### Changed

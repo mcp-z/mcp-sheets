@@ -222,5 +222,52 @@ describe('markdown-runs', () => {
       // but no run should exist at text.length.
       assert.ok(runs.some((run) => (run.format?.link?.uri ?? '') === 'https://tail.example/x'));
     });
+
+    it('trims every trailing punctuation character and stays linear on long punctuation runs', () => {
+      for (const suffix of ['.', ',', ';', ':', '!', '?', '.,;:!?']) {
+        const parsed = parseInlineMarkdown(`see https://x.com/a${suffix}`);
+        assert.strictEqual(parsed.spans[0]?.format.link?.uri, 'https://x.com/a');
+      }
+      // 50,000 characters is the max Sheets cell length; a run of punctuation followed by a non-punctuation char must stay fast
+      const longUrl = `https://x.com/a${'.'.repeat(50_000)}x`;
+      const t0 = performance.now();
+      const parsed = parseInlineMarkdown(longUrl);
+      const elapsed = performance.now() - t0;
+      assert.strictEqual(parsed.linkCount, 1);
+      assert.strictEqual(parsed.spans[0]?.format.link?.uri, longUrl);
+      assert.ok(elapsed < 1000, `expected linear time on 50,000 punctuation chars, took ${elapsed.toFixed(1)} ms`);
+
+      // Unmatched brackets must also stay linear
+      const t1 = performance.now();
+      const brackets = parseInlineMarkdown('[]('.repeat(16_000));
+      const elapsedBrackets = performance.now() - t1;
+      assert.strictEqual(brackets.linkCount, 0);
+      assert.ok(elapsedBrackets < 1000, `expected linear time on unmatched brackets, took ${elapsedBrackets.toFixed(1)} ms`);
+    });
+
+    it('stays linear on unmatched brackets followed by a bad URL and on many spans', () => {
+      for (const [label, text] of [
+        ['50k open brackets then bad URL', `${'['.repeat(50_000)}](a b)`],
+        ['25k bracket-paren then bad URL', `${'[a]('.repeat(25_000)}a b)`],
+      ] as const) {
+        const t0 = performance.now();
+        const parsed = parseInlineMarkdown(text);
+        const runs = buildTextFormatRuns(parsed);
+        const elapsed = performance.now() - t0;
+        assert.strictEqual(parsed.spans.length, 0, label);
+        assert.strictEqual(runs.length, 1, label);
+        assert.ok(elapsed < 1000, `${label} took ${elapsed.toFixed(1)} ms`);
+      }
+
+      const manySpans = '*a* '.repeat(12_500);
+      const t0 = performance.now();
+      const parsed = parseInlineMarkdown(manySpans);
+      const runs = buildTextFormatRuns(parsed);
+      const elapsed = performance.now() - t0;
+      assert.strictEqual(parsed.spans.length, 12_500);
+      assert.strictEqual(runs.length, 25_000);
+      assertRunInvariants(runs, parsed.text);
+      assert.ok(elapsed < 1000, `12,500 italic spans took ${elapsed.toFixed(1)} ms`);
+    });
   });
 });

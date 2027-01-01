@@ -6,12 +6,12 @@ import { schemas } from '@mcp-z/oauth-google';
 const { AuthRequiredBranchSchema } = schemas;
 
 import type { CallToolResult, ToolModule } from '@mcp-z/server';
-import { ProtocolError, ProtocolErrorCode } from '@mcp-z/server';
+import { openFileSource, ProtocolError, ProtocolErrorCode } from '@mcp-z/server';
 import { parse } from 'csv-parse';
 import type { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { z } from 'zod';
-import { getCsvReadStream, sourceTransport } from '../../spreadsheet/csv-streaming.ts';
+import { MAX_CSV_RECORD_SIZE } from '../../constants.ts';
 import type { StorageExtra } from '../../types.ts';
 
 const inputSchema = z.object({
@@ -49,6 +49,7 @@ async function handler({ sourceUri }: Input, extra: EnrichedExtra & Partial<Stor
       trim: true,
       cast: true,
       relax_column_count: true,
+      max_record_size: MAX_CSV_RECORD_SIZE,
     });
     const firstRowRead = new Error('First CSV row read');
     const streamErrors: unknown[] = [];
@@ -63,7 +64,9 @@ async function handler({ sourceUri }: Input, extra: EnrichedExtra & Partial<Stor
     let firstRow: unknown[] = [];
     let rowCount = 0;
     try {
-      readStream = await getCsvReadStream(sourceUri, sourceTransport(extra));
+      const stdio = extra.storageContext?.transport?.type === 'stdio';
+      const requestSignal = extra.mcpReq?.signal;
+      readStream = (await openFileSource(sourceUri, { allowLocalFiles: stdio, allowPrivateAddresses: stdio, signal: requestSignal })).stream;
       readStream.on('error', onError);
       sourceClosed = readStream.closed ? Promise.resolve() : new Promise<void>((resolve) => readStream?.once('close', resolve));
       completed = pipeline(readStream, parser).then(

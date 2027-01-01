@@ -5,7 +5,6 @@ import { Module } from 'module';
 import { homedir } from 'os';
 import * as path from 'path';
 import { parseArgs } from 'util';
-import { GOOGLE_SCOPE } from '../constants.ts';
 import type { ServerConfig } from '../types.ts';
 import { readPkg } from './version-help.ts';
 
@@ -23,10 +22,9 @@ const _require = typeof require !== 'undefined' && require !== global.require ? 
  *
  * CLI Arguments (all optional):
  * - --auth=<mode>          Authentication mode (default: loopback-oauth)
- *                          Modes: loopback-oauth, service-account, dcr
+ *                          Modes: loopback-oauth, service-account, authorization-server
  * - --headless             Disable browser auto-open, return auth URL instead
  * - --redirect-uri=<uri>   OAuth redirect URI (default: ephemeral loopback)
- * - --dcr-store-uri=<uri>  DCR client storage URI (default: .mcp-z/dcr.json)
  * - --port=<port>          Enable HTTP transport on specified port
  * - --stdio                Enable stdio transport (default if no port)
  * - --log-level=<level>    Logging level (default: info)
@@ -34,11 +32,10 @@ const _require = typeof require !== 'undefined' && require !== global.require ? 
  * - --base-url=<url>       Base URL for HTTP file serving (optional)
  *
  * Environment Variables:
- * - GOOGLE_CLIENT_ID       OAuth client ID (REQUIRED)
+ * - GOOGLE_CLIENT_ID       OAuth client ID (REQUIRED for loopback-oauth / service-account)
  * - GOOGLE_CLIENT_SECRET   OAuth client secret (optional)
  * - AUTH_MODE              Default authentication mode (optional)
  * - HEADLESS               Disable browser auto-open (optional)
- * - DCR_STORE_URI          DCR storage URI (optional, same as --dcr-store-uri)
  * - TOKEN_STORE_URI        Token storage URI (optional)
  * - PORT                   Default HTTP port (optional)
  * - LOG_LEVEL              Default logging level (optional)
@@ -53,11 +50,7 @@ export function parseConfig(args: string[], env: Record<string, string | undefin
   const mcpServer = _require('@mcp-z/server') as typeof McpServer;
 
   const transportConfig = mcpServer.parseConfig(args, env);
-  const oauthConfig = oauthGoogle.parseConfig(args, env);
-
-  if (oauthConfig.auth === 'dcr') rejectExternalDcr(args, env);
-
-  const dcrConfig = oauthConfig.auth === 'dcr' ? oauthGoogle.parseDcrConfig(args, env, GOOGLE_SCOPE) : undefined;
+  const oauthConfig = oauthGoogle.parseConfig(args, env, { type: transportConfig.transport.type, port: transportConfig.transport.port });
 
   // Parse application-level config (LOG_LEVEL, RESOURCE_STORE_URI, BASE_URL)
   const { values } = parseArgs({
@@ -71,28 +64,34 @@ export function parseConfig(args: string[], env: Record<string, string | undefin
     allowPositionals: true,
   });
 
+  for (const name of ['log-level', 'resource-store-uri'] as const) {
+    const value = values[name];
+    // parseArgs gives true for a last argument without a value, and takes a following option as the value.
+    if (value !== undefined && (typeof value !== 'string' || value.trim() === '' || value.startsWith('--'))) throw new Error(`--${name} is empty or has no value: give it a value (--${name}=<value>) or remove it`);
+  }
+
   const name = SERVER_NAME;
   // Parse repository URL from package.json, stripping git+ prefix and .git suffix
   const rawRepoUrl = typeof pkg.repository === 'object' ? pkg.repository.url : pkg.repository;
   const repositoryUrl = rawRepoUrl?.replace(/^git\+/, '').replace(/\.git$/, '') ?? `https://github.com/mcp-z/${name}`;
   const baseDir = resolveBaseDir();
   const cliLogLevel = typeof values['log-level'] === 'string' ? values['log-level'] : undefined;
-  const envLogLevel = env.LOG_LEVEL;
+  const envLogLevel = env.LOG_LEVEL || undefined;
   const logLevel = cliLogLevel ?? envLogLevel ?? 'info';
 
   // Parse storage configuration
   const cliResourceStoreUri = typeof values['resource-store-uri'] === 'string' ? values['resource-store-uri'] : undefined;
-  const envResourceStoreUri = env.RESOURCE_STORE_URI;
+  const envResourceStoreUri = env.RESOURCE_STORE_URI || undefined;
   const defaultResourceStorePath = path.join(baseDir, name, 'files');
   const resourceStoreUri = normalizeResourceStoreUri(cliResourceStoreUri ?? envResourceStoreUri ?? defaultResourceStorePath);
 
   const cliBaseUrl = typeof values['base-url'] === 'string' ? values['base-url'] : undefined;
-  const envBaseUrl = env.BASE_URL;
+  const envBaseUrl = env.BASE_URL || undefined;
   const baseUrl = cliBaseUrl ?? envBaseUrl;
 
   // Combine configs
   return {
-    ...oauthConfig, // Includes clientId, auth, headless, redirectUri
+    ...oauthConfig, // Includes auth, and either authorizationServer or clientId, headless, redirectUri
     transport: transportConfig.transport,
     logLevel,
     baseDir,
@@ -101,21 +100,12 @@ export function parseConfig(args: string[], env: Record<string, string | undefin
     repositoryUrl,
     resourceStoreUri,
     ...(baseUrl && { baseUrl }),
-    ...(dcrConfig && { dcrConfig }),
   };
 }
 
-// With --auth=dcr the server always runs its own sign-in endpoints; the external-mode settings never had an effect, so they are refused rather than ignored there. Other auth modes never read them.
-function rejectExternalDcr(args: string[], env: Record<string, string | undefined>): void {
-  const { values } = parseArgs({ args, options: { 'dcr-mode': { type: 'string' }, 'dcr-verify-url': { type: 'string' } }, strict: false, allowPositionals: true });
-  const mode = (typeof values['dcr-mode'] === 'string' ? values['dcr-mode'] : undefined) || env.DCR_MODE;
-  if (mode === 'external') throw new Error('external DCR mode is not supported: the server runs its own sign-in endpoints (use --dcr-mode=self-hosted or leave it unset)');
-  if (mode && mode !== 'self-hosted') throw new Error(`Invalid DCR mode "${mode}": only self-hosted is supported`);
-  const verifyUrl = typeof values['dcr-verify-url'] === 'string' ? values['dcr-verify-url'] : env.DCR_VERIFY_URL;
-  if (verifyUrl) throw new Error('--dcr-verify-url / DCR_VERIFY_URL is not supported: the server runs its own sign-in endpoints and verifies tokens itself');
-}
-
 function normalizeResourceStoreUri(resourceStoreUri: string): string {
+  // A blank path would resolve to the current folder.
+  if (resourceStoreUri.trim() === '') throw new Error('--resource-store-uri (RESOURCE_STORE_URI) is blank: give it a value or remove it');
   const filePrefix = 'file://';
   if (resourceStoreUri.startsWith(filePrefix)) {
     const rawPath = resourceStoreUri.slice(filePrefix.length);

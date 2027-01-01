@@ -133,7 +133,7 @@ registerPrompts(mcpServer, prompts);
 1. **Consistent Pattern**: All components use middleware for cross-cutting concerns
 2. **Type Safety**: Middleware enriches `extra` with `authContext` and `logger`
 3. **Lazy Authentication**: Auth only happens when requests come in
-4. **DCR Support**: Middleware handles both stored accounts and DCR bearer tokens
+4. **Authorization Server Support**: Middleware handles both stored accounts and bearer tokens from an authorization server
 5. **Error Handling**: Middleware converts auth errors to component-specific error formats
 
 ## See Also

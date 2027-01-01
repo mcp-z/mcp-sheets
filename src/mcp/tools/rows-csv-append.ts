@@ -3,18 +3,18 @@
 import { sheets as sheetsApi } from '@googleapis/sheets';
 import type { EnrichedExtra } from '@mcp-z/oauth-google';
 import { schemas } from '@mcp-z/oauth-google';
+import type { Readable } from 'stream';
 import { pipeline } from 'stream';
 
 const { AuthRequiredBranchSchema } = schemas;
 
 import type { CallToolResult, ToolModule } from '@mcp-z/server';
-import { ProtocolError, ProtocolErrorCode } from '@mcp-z/server';
+import { openFileSource, ProtocolError, ProtocolErrorCode } from '@mcp-z/server';
 import { parse } from 'csv-parse';
 import { z } from 'zod';
-import { NATIVE_DATE_POINTER } from '../../constants.ts';
+import { MAX_CSV_RECORD_SIZE, NATIVE_DATE_POINTER } from '../../constants.ts';
 import { googleAuth } from '../../lib/google-auth.ts';
 import { SheetGidOutput, SheetGidSchema, SpreadsheetIdOutput, SpreadsheetIdSchema } from '../../schemas/index.ts';
-import { getCsvReadStream, sourceTransport } from '../../spreadsheet/csv-streaming.ts';
 import { buildDeduplicationKey } from '../../spreadsheet/deduplication-utils.ts';
 import { ensureTabAndHeaders } from '../../spreadsheet/sheet-operations.ts';
 import type { StorageExtra } from '../../types.ts';
@@ -96,6 +96,10 @@ async function handler({ id, gid, sourceUri, sourceHasHeaders, headerMap, dedupl
   const logger = extra.logger;
   logger.info('sheets.rows.csv-append called', { id, gid, sourceUri, sourceHasHeaders, headerMap, deduplicateBy });
 
+  let readStream: Readable | undefined;
+  let parser: ReturnType<typeof parse> | undefined;
+  const requestSignal = extra.mcpReq?.signal;
+
   try {
     if (headerMap.length === 0) {
       throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'headerMap cannot be empty');
@@ -123,10 +127,13 @@ async function handler({ id, gid, sourceUri, sourceHasHeaders, headerMap, dedupl
     const sheets = sheetsApi({ version: 'v4', auth: googleAuth(extra.authContext.auth) });
 
     // Get sheet details using the gid
-    const spreadsheetResponse = await sheets.spreadsheets.get({
-      spreadsheetId: id,
-      fields: 'sheets.properties.sheetId,sheets.properties.title',
-    });
+    const spreadsheetResponse = await sheets.spreadsheets.get(
+      {
+        spreadsheetId: id,
+        fields: 'sheets.properties.sheetId,sheets.properties.title',
+      },
+      requestSignal ? { signal: requestSignal } : undefined
+    );
 
     const sheet = spreadsheetResponse.data.sheets?.find((s) => String(s.properties?.sheetId) === gid);
 
@@ -151,6 +158,7 @@ async function handler({ id, gid, sourceUri, sourceHasHeaders, headerMap, dedupl
         sheetTitle,
         requiredHeader: targetHeaderNames.length > 0 ? targetHeaderNames : null,
         keyColumns: keyColumns.filter((k) => typeof k === 'string') as string[],
+        ...(requestSignal ? { signal: requestSignal } : {}),
       });
 
       sheetHeaders = headerResult.header;
@@ -167,10 +175,13 @@ async function handler({ id, gid, sourceUri, sourceHasHeaders, headerMap, dedupl
           const endRow = startRow + CHUNK_SIZE - 1;
           const chunkRange = `${sheetTitle}!A${startRow}:ZZZ${endRow}`;
 
-          const response = await sheets.spreadsheets.values.get({
-            spreadsheetId: id,
-            range: chunkRange,
-          });
+          const response = await sheets.spreadsheets.values.get(
+            {
+              spreadsheetId: id,
+              range: chunkRange,
+            },
+            requestSignal ? { signal: requestSignal } : undefined
+          );
 
           const rows = response.data.values || [];
 
@@ -200,10 +211,11 @@ async function handler({ id, gid, sourceUri, sourceHasHeaders, headerMap, dedupl
     let rowsSkipped = 0;
 
     // Get readable stream from CSV URI (no temp files!)
-    const readStream = await getCsvReadStream(sourceUri, sourceTransport(extra));
+    const stdio = extra.storageContext?.transport?.type === 'stdio';
+    readStream = (await openFileSource(sourceUri, { allowLocalFiles: stdio, allowPrivateAddresses: stdio, signal: requestSignal })).stream;
 
     // Create CSV parser
-    const parser = pipeline(
+    parser = pipeline(
       readStream,
       parse({
         columns: !!sourceHasHeaders, // Parse first row as column names if source has headers
@@ -211,6 +223,7 @@ async function handler({ id, gid, sourceUri, sourceHasHeaders, headerMap, dedupl
         trim: true,
         cast: true, // Auto-convert numbers/booleans
         relax_column_count: true,
+        max_record_size: MAX_CSV_RECORD_SIZE,
       }),
       () => {} // a source error destroys the parser with that error, which the loop below throws
     );
@@ -219,12 +232,15 @@ async function handler({ id, gid, sourceUri, sourceHasHeaders, headerMap, dedupl
     const appendBatch = async (rows: (string | number | boolean | null)[][]): Promise<void> => {
       if (rows.length === 0) return;
 
-      await sheets.spreadsheets.values.append({
-        spreadsheetId: id,
-        range: `${sheetTitle}!A:A`,
-        valueInputOption: 'USER_ENTERED',
-        requestBody: { values: rows, majorDimension: 'ROWS' },
-      });
+      await sheets.spreadsheets.values.append(
+        {
+          spreadsheetId: id,
+          range: `${sheetTitle}!A:A`,
+          valueInputOption: 'USER_ENTERED',
+          requestBody: { values: rows, majorDimension: 'ROWS' },
+        },
+        requestSignal ? { signal: requestSignal } : undefined
+      );
 
       logger.info('sheets.rows.csv-append batch appended', { batchSize: rows.length, totalRows });
     };
@@ -345,6 +361,9 @@ async function handler({ id, gid, sourceUri, sourceHasHeaders, headerMap, dedupl
     throw new ProtocolError(ProtocolErrorCode.InternalError, `Error appending CSV rows: ${message}`, {
       stack: error instanceof Error ? error.stack : undefined,
     });
+  } finally {
+    readStream?.destroy();
+    parser?.destroy();
   }
 }
 

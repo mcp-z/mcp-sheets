@@ -63,17 +63,21 @@ type EmphasisKind = 'bold' | 'italic' | 'strikethrough';
 
 type Token = { type: 'text'; value: string } | { type: 'link'; label: string; uri: string } | { type: 'delim'; kind: EmphasisKind; raw: string; canOpen: boolean; canClose: boolean };
 
-// Matched against a suffix of the input (anchored with ^), so `.exec` always tests position 0.
-const MD_LINK = /^\[([^\]]*?)\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\s*\)/;
-const BARE_URL = /^https?:\/\/[^\s<>"'()[\]]+/;
+// Sticky pattern matched at the current cursor position without slicing the input.
+const BARE_URL = /https?:\/\/[^\s<>"'()[\]]+/y;
 
 // Characters that may be backslash-escaped to a literal (the delimiter chars this
 // parser recognizes as syntax, plus the backslash itself).
 const ESCAPABLE = new Set(['\\', '*', '_', '~', '[', ']', '(', ')']);
+const TRAILING_PUNCTUATION = new Set(['.', ',', ';', ':', '!', '?']);
 
 /** Trailing punctuation that is almost certainly prose, not part of a bare URL. */
 function trimTrailingPunctuation(url: string): string {
-  return url.replace(/[.,;:!?]+$/, '');
+  let end = url.length;
+  while (end > 0 && TRAILING_PUNCTUATION.has(url[end - 1] as string)) {
+    end -= 1;
+  }
+  return end === url.length ? url : url.slice(0, end);
 }
 
 const isWhitespaceOrEdge = (ch: string | undefined): boolean => ch === undefined || /\s/.test(ch);
@@ -116,8 +120,16 @@ function tokenize(markdown: string): Token[] {
     }
   };
 
+  const len = markdown.length;
+  let lastCloseParen = markdown.lastIndexOf(')');
+  // Monotonic lookahead cursors so failed link scans never rescan characters (O(N) total).
+  let nextOpenBracket = -1;
+  let nextCloseBracket = -1;
+  let nextGt = -1;
+  let nextUrlEnd = -1;
+  let lastFailedTailPos = -1;
   let i = 0;
-  while (i < markdown.length) {
+  while (i < len) {
     const ch = markdown[i] as string;
     const next = markdown[i + 1];
 
@@ -129,19 +141,73 @@ function tokenize(markdown: string): Token[] {
     }
 
     // Markdown links: [label](url) — checked before bare URLs so the label wins.
-    const linkMatch = MD_LINK.exec(markdown.slice(i));
-    if (linkMatch) {
-      flush();
-      const rawLabel = (linkMatch[1] ?? '').trim();
-      const uri = (linkMatch[2] ?? '').replace(/^<|>$/g, '');
-      tokens.push({ type: 'link', label: rawLabel.length > 0 ? rawLabel : uri, uri });
-      i += linkMatch[0].length;
-      continue;
+    if (ch === '[' && i < lastCloseParen) {
+      if (nextCloseBracket <= i) nextCloseBracket = markdown.indexOf(']', i + 1);
+      if (nextCloseBracket === -1) {
+        lastCloseParen = -1;
+      } else {
+        if (nextOpenBracket <= i) nextOpenBracket = markdown.indexOf('[', i + 1);
+        const nestedOpen = nextOpenBracket !== -1 && nextOpenBracket < nextCloseBracket;
+        if (!nestedOpen && markdown[nextCloseBracket + 1] === '(') {
+          let urlStart = nextCloseBracket + 2;
+          while (urlStart < len && /\s/.test(markdown[urlStart] as string)) urlStart += 1;
+
+          let uri = '';
+          let urlEnd = -1;
+          if (markdown[urlStart] === '<') {
+            if (nextGt <= urlStart) nextGt = markdown.indexOf('>', urlStart + 1);
+            if (nextGt > urlStart + 1) {
+              uri = markdown.slice(urlStart + 1, nextGt);
+              urlEnd = nextGt + 1;
+            }
+          } else if (urlStart < len && markdown[urlStart] !== ')') {
+            if (nextUrlEnd < urlStart) {
+              let k = urlStart;
+              while (k < len && markdown[k] !== ')' && !/\s/.test(markdown[k] as string)) k += 1;
+              nextUrlEnd = k;
+            }
+            if (nextUrlEnd > urlStart) {
+              uri = markdown.slice(urlStart, nextUrlEnd);
+              urlEnd = nextUrlEnd;
+            }
+          }
+
+          if (urlEnd !== -1 && urlEnd < len && urlEnd !== lastFailedTailPos) {
+            let closeParen = -1;
+            if (markdown[urlEnd] === ')') {
+              closeParen = urlEnd;
+            } else if (/\s/.test(markdown[urlEnd] as string)) {
+              let p = urlEnd;
+              while (p < len && /\s/.test(markdown[p] as string)) p += 1;
+              if (markdown[p] === ')') {
+                closeParen = p;
+              } else if (markdown[p] === '"') {
+                const closeQuote = markdown.indexOf('"', p + 1);
+                if (closeQuote !== -1) {
+                  let r = closeQuote + 1;
+                  while (r < len && /\s/.test(markdown[r] as string)) r += 1;
+                  if (markdown[r] === ')') closeParen = r;
+                }
+              }
+              if (closeParen === -1) lastFailedTailPos = urlEnd;
+            }
+
+            if (closeParen !== -1) {
+              flush();
+              const rawLabel = markdown.slice(i + 1, nextCloseBracket).trim();
+              tokens.push({ type: 'link', label: rawLabel.length > 0 ? rawLabel : uri, uri });
+              i = closeParen + 1;
+              continue;
+            }
+          }
+        }
+      }
     }
 
     // Bare http(s) URLs — the URL itself becomes the label.
     if (ch === 'h') {
-      const bareMatch = BARE_URL.exec(markdown.slice(i));
+      BARE_URL.lastIndex = i;
+      const bareMatch = BARE_URL.exec(markdown);
       if (bareMatch) {
         flush();
         const raw = bareMatch[0];
@@ -292,26 +358,44 @@ export function buildTextFormatRuns(parsed: ParsedMarkdown, styleLinks = true): 
   const { text, spans } = parsed;
   if (text.length === 0) return [];
 
-  const boundaries = new Set<number>();
-  for (const span of spans) {
-    boundaries.add(span.start);
-    if (span.end < text.length) boundaries.add(span.end);
+  const events: Array<{ pos: number; delta: 1 | -1; spanIndex: number }> = [];
+  for (let idx = 0; idx < spans.length; idx++) {
+    const span = spans[idx] as MarkdownSpan;
+    if (span.start < span.end) {
+      events.push({ pos: span.start, delta: 1, spanIndex: idx });
+      events.push({ pos: span.end, delta: -1, spanIndex: idx });
+    }
   }
-  const sortedBoundaries = [...boundaries].sort((a, b) => a - b);
+  events.sort((a, b) => a.pos - b.pos || a.delta - b.delta || a.spanIndex - b.spanIndex);
 
-  const runs: sheets_v4.Schema$TextFormatRun[] = sortedBoundaries.map((startIndex) => {
+  const active = new Set<number>();
+  const runs: sheets_v4.Schema$TextFormatRun[] = [];
+  let e = 0;
+  while (e < events.length) {
+    const pos = (events[e] as { pos: number }).pos;
+    if (pos >= text.length) break;
+    while (e < events.length && events[e]?.pos === pos) {
+      const event = events[e] as { pos: number; delta: 1 | -1; spanIndex: number };
+      if (event.delta === 1) active.add(event.spanIndex);
+      else active.delete(event.spanIndex);
+      e += 1;
+    }
+
     const format: sheets_v4.Schema$TextFormat = {};
-    for (const span of spans) {
-      if (span.start <= startIndex && startIndex < span.end) {
-        Object.assign(format, span.format);
+    if (active.size === 1) {
+      const only = active.values().next().value as number;
+      Object.assign(format, (spans[only] as MarkdownSpan).format);
+    } else if (active.size > 1) {
+      for (const idx of [...active].sort((a, b) => a - b)) {
+        Object.assign(format, (spans[idx] as MarkdownSpan).format);
       }
     }
     if (styleLinks && format.link) {
       format.underline = true;
       format.foregroundColorStyle = { rgbColor: LINK_BLUE };
     }
-    return { startIndex, format };
-  });
+    runs.push({ startIndex: pos, format });
+  }
 
   if (runs.length === 0 || runs[0]?.startIndex !== 0) {
     runs.unshift({ startIndex: 0, format: {} });
