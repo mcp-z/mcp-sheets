@@ -168,6 +168,8 @@ AUTHORIZATION_SERVER_CLIENT_SECRET=your-client-secret \
   --token-exchange-url=https://auth.example.com/exchange
 ```
 
+The server listens on `127.0.0.1` only. For a public address, run a reverse proxy or tunnel on the same machine (or in the same container) that serves HTTPS at the `--base-url` address and forwards every path to `http://127.0.0.1:<port>`.
+
 In `--auth=authorization-server` mode, every request to `/mcp` needs a bearer token issued for this server by the configured authorization server; a request without a valid one gets `401` with a `WWW-Authenticate` challenge pointing clients to `/.well-known/oauth-protected-resource/mcp`. Clients discover the authorization server from that metadata and sign in with CIMD or DCR. Keep `AUTHORIZATION_SERVER_CLIENT_SECRET` in the environment or your private `.env` file (it is refused as a CLI argument).
 
 ## How to use

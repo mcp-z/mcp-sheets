@@ -1,6 +1,7 @@
 import { composeMiddleware, connectHttp, defaultCacheHints, McpServer, registerPrompts, registerResources, registerTools } from '@mcp-z/server';
 import cors from 'cors';
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { STATUS_CODES } from 'http';
 import type { RuntimeOverrides, ServerConfig } from '../types.ts';
 import { createDefaultRuntime } from './runtime.ts';
 
@@ -30,6 +31,13 @@ export async function createHTTPServer(config: ServerConfig, overrides?: Runtime
 
   const app = express();
   app.use(express.json({ limit: '10mb' }));
+  // Express's default answer to an unreadable body shows server paths and logs the body. Never use error.message here: it can quote the body.
+  app.use((error: { status?: number; type?: string }, _req: Request, res: Response, next: NextFunction) => {
+    const { status, type } = error;
+    if (res.headersSent || status === undefined || status < 400 || status > 499) return next(error);
+    const rpcError = type === 'entity.parse.failed' ? { code: -32700, message: 'Invalid JSON' } : { code: -32600, message: STATUS_CODES[status] ?? 'Invalid request' };
+    res.status(status).json({ jsonrpc: '2.0', error: rpcError, id: null });
+  });
 
   if (runtime.deps.oauthAdapters.start) {
     await runtime.deps.oauthAdapters.start();

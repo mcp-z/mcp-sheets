@@ -94,6 +94,29 @@ describe('--auth=authorization-server (sheets)', () => {
     });
   }
 
+  for (const [label, status, code, headers, body] of [
+    ['broken JSON', 400, -32700, {}, '{"private-text'],
+    ['a body over 10 MB', 413, -32600, {}, `"private-text${'a'.repeat(11 * 1024 * 1024)}"`],
+    ['an unknown compression', 415, -32600, { 'content-encoding': 'zz' }, 'private-text'],
+    ['an unknown text encoding', 415, -32600, { 'content-type': 'application/json; charset=zz' }, 'private-text'],
+  ] as const) {
+    it(`answers ${label} with a short JSON-RPC error, and neither answers nor logs the body`, async () => {
+      const logged: unknown[] = [];
+      const originalError = console.error;
+      console.error = (...args: unknown[]) => void logged.push(...args);
+      try {
+        const response = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body });
+        const text = await response.text();
+        assert.strictEqual(response.status, status);
+        assert.strictEqual(JSON.parse(text).error.code, code);
+        assert.ok(!text.includes('private') && !text.includes('node_modules'), text);
+        assert.deepStrictEqual(logged, []);
+      } finally {
+        console.error = originalError;
+      }
+    });
+  }
+
   for (const [label, mode] of [
     ['a legacy client', 'legacy'],
     ['a 2026-07-28 client', { pin: '2026-07-28' }],

@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.9.1] - 2027-01-01
+
+### Security
+
+- A request body that could not be read (broken JSON, too large, unknown encoding) was answered with an error page that showed the server's file paths, and the body could be written to the log, without sign-in. The answer is now a short JSON-RPC error with the same status, and the body is not logged.
+
+### Documentation
+
+- The README says that the server listens on `127.0.0.1` only, and what a public address needs.
+
 ## [2.9.0] - 2026-12-31
 
 ### Breaking
